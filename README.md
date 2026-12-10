@@ -46,46 +46,42 @@ próprio computador.
 
 ## Como baixar e usar
 
-**Requisitos:** Windows 10 ou 11, [Python 3.11 ou mais novo](https://www.python.org/downloads/)
-e, para o Assistente, uns 4 GB de memória RAM livres.
+**Requisitos:** Windows 10 ou 11 (64 bits) e, para o Assistente, uns 4 GB de
+memória RAM livres. Não precisa instalar o Python nem nada no Windows.
 
-1. **Baixe o programa.** No GitHub, clique em **Code → Download ZIP** e extraia
-   a pasta onde quiser (ou clone o repositório com o Git ou o GitHub Desktop).
+1. **Baixe o programa.** Na página de
+   [Releases](https://github.com/cmaycon/conversor-local/releases), baixe o
+   arquivo `ConversorLocal-…-windows.zip` (~160 MB) e extraia a pasta onde
+   quiser.
 
-2. **Instale os componentes, uma única vez.** Abra o PowerShell na pasta do
-   programa e rode:
+2. **Instale os componentes, uma única vez.** Dê dois cliques em
+   **`instalar_componentes.bat`**. Ele baixa:
 
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File scripts\setup_libreoffice.ps1
-   ```
+   | Componente | Para quê | Tamanho |
+   |---|---|---|
+   | LibreOffice | gerar PDFs | ~370 MB (1,5 GB extraído) |
+   | Idiomas do OCR | ler PDFs escaneados | ~23 MB |
+   | IA do Assistente (opcional, ele pergunta) | o Assistente | ~3 GB |
 
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File scripts\setup_ia.ps1
-   ```
+   Tudo vem das fontes oficiais, tem a integridade conferida e fica dentro da
+   pasta do programa.
 
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File scripts\setup_ocr.ps1
-   ```
-
-   O primeiro baixa o LibreOffice, usado para gerar PDFs (~370 MB de download,
-   1,5 GB depois de extraído). O segundo baixa a IA (~3 GB) e é opcional: sem
-   ele, só o Assistente fica de fora. O terceiro baixa os idiomas português e
-   inglês do OCR (~23 MB), para ler PDFs escaneados. Todos baixam das fontes
-   oficiais, conferem a integridade dos arquivos e guardam tudo dentro da pasta
-   do programa, sem instalar nada no Windows.
-
-3. **Abra o programa.** Dê dois cliques em **`iniciar.bat`**. Na primeira vez ele
-   prepara o ambiente do Python e baixa as bibliotecas, o que leva um ou dois
-   minutos.
+3. **Abra o programa.** Dê dois cliques em **`Conversor Local.exe`**.
 
 4. **Converta.** Escolha uma ferramenta (ou arraste o arquivo para a janela),
    adicione os arquivos e clique em **Converter**. Ou abra o **Assistente** e
    peça com suas palavras.
 
 Depois disso, o programa funciona sem internet. Para levá-lo a outro
-computador, copie a pasta inteira: o LibreOffice e a IA vão junto, sem baixar
-de novo. Lá só é preciso ter o Python e, na primeira abertura, internet para o
-`iniciar.bat` preparar o ambiente.
+computador (ou num pendrive), copie a pasta inteira: os componentes vão junto.
+
+### Rodar pelo código-fonte
+
+Com o [Python 3.11 ou mais novo](https://www.python.org/downloads/) instalado,
+baixe o código (**Code → Download ZIP** ou GitHub Desktop), instale os
+componentes com os scripts da pasta `scripts` (`setup_libreoffice.ps1`,
+`setup_ocr.ps1` e `setup_ia.ps1`) e abra com **`iniciar.bat`**, que prepara o
+ambiente do Python na primeira vez.
 
 ### Se você tem o Microsoft Office
 
@@ -97,8 +93,6 @@ cada conversão ou deixá-lo como padrão em **Configurações**.
 
 - O texto lido por OCR pode ter pequenos erros (confira nomes e números), e
   cada página escaneada leva alguns segundos.
-- Ainda é preciso ter o Python instalado. Um pacote que roda sem Python e sem
-  nenhuma instalação está nos planos.
 - No modo **Manter a aparência**, formas e ícones ficam no fundo da página: o
   texto é editável, mas as formas não.
 - Em **texto corrido**, PDFs muito diagramados podem sair desalinhados, e
@@ -111,6 +105,12 @@ py -3.13 -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 .venv\Scripts\python.exe -m pytest
 .venv\Scripts\python.exe -m conversor
+```
+
+Para gerar a versão portátil (`dist\ConversorLocal` e o `.zip`):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 ```
 
 Também há linha de comando:
