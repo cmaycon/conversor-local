@@ -25,6 +25,31 @@ máquina e funciona sem internet.
 
 Requisitos: Windows 10/11 e Python 3.11 ou mais novo.
 
+### Assistente com IA local
+
+Na aba **Assistente** você anexa um arquivo e escreve o que quer ("converte esse
+PowerPoint em Word"). O programa analisa o arquivo, pergunta como você quer o
+resultado (com botões e uma recomendação) e faz a conversão. Para instalar a IA,
+rode uma vez (baixa cerca de 3 GB):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\setup_ia.ps1
+```
+
+- **Motor:** [llama.cpp](https://github.com/ggml-org/llama.cpp), versão oficial
+  para Windows que roda só no processador.
+- **Modelo:** [Qwen3.5-4B](https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF)
+  (Apache 2.0), quantizado em 4 bits.
+- **Privacidade:** o motor escuta só em `127.0.0.1`, em modo offline. Nenhum
+  arquivo ou mensagem sai do computador.
+- **Desempenho:** precisa de uns 4 GB de RAM livres. Carrega em ~15 s na primeira
+  vez que a aba é aberta; cada resposta leva de 5 a 20 s num processador de 8 núcleos.
+
+Divisão de trabalho: a IA entende o pedido e conversa; a análise do arquivo, a
+pergunta sobre o modo (com a recomendação) e a conversão são feitas por código.
+Assim um modelo pequeno, só com CPU, dá conta, e as perguntas e os resultados
+são sempre confiáveis.
+
 ### Motor para gerar PDF
 
 Word → PDF e PowerPoint → PDF precisam de um programa que "desenhe" o documento:
@@ -87,13 +112,15 @@ Limitações conhecidas:
 
 ```
 conversor/
+├── ai/                # Assistente: análise de arquivos, servidor llama.cpp, conversa
 ├── core/              # motor de conversão (não depende da interface)
 │   ├── formats.py     # formatos, opções, erros
 │   ├── engines/       # LibreOffice e Microsoft Office (geração de PDF)
 │   └── converters/    # uma implementação por conversão
 ├── ui/                # interface desktop (PySide6)
 │   ├── app.py         # janela principal e barra lateral
-│   ├── pages.py       # Converter, Conversão, Assistente, Configurações
+│   ├── pages.py       # Converter, Conversão, Configurações
+│   ├── assistant_page.py  # chat do Assistente
 │   ├── widgets.py     # folhas desenhadas, cards, bandeja de arquivos, listas
 │   ├── theme.py       # cores, fontes e folha de estilo
 │   ├── icons.py       # ícones vetoriais
@@ -102,6 +129,7 @@ conversor/
 └── paths.py           # tudo fica dentro da pasta do programa (portátil)
 scripts/
 ├── setup_libreoffice.ps1  # baixa e extrai o LibreOffice em vendor/
+├── setup_ia.ps1           # baixa o llama.cpp e o modelo de IA em vendor/
 └── make_samples.py        # gera arquivos de exemplo
 tests/                     # testes (pytest)
 vendor/                    # LibreOffice, modelos de IA (fora do Git)
@@ -126,11 +154,11 @@ o motor não está disponível.
 - [x] Interface redesenhada: arrastar e soltar na tela inicial, resumo de cada lote
 - [ ] Empacotamento portátil (pasta única com Python embutido, sem instalar nada)
 - [x] Modo "Manter a aparência" com texto editável em PDF → Word e PowerPoint → Word
-- [ ] Etapa 2: Assistente IA local (chat). A IA conhece as ferramentas do programa,
-      analisa o arquivo, pergunta como o usuário quer o resultado (só a aparência,
-      aparência com texto editável, texto corrido…) e escolhe o caminho: as
-      ferramentas prontas, OCR para PDFs escaneados, Docling para layouts complexos
-      ou um modelo de visão via llama.cpp para casos difíceis
+- [x] Etapa 2a: Assistente IA local (chat) que conhece as ferramentas do programa,
+      analisa o arquivo, pergunta como o usuário quer o resultado e converte
+- [ ] Etapa 2b: OCR para PDFs escaneados
+- [ ] Etapa 2c: casos difíceis (reorganizar PDFs diagramados em texto corrido,
+      modelo de visão)
 
 ## Licença
 

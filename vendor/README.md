@@ -25,6 +25,20 @@ vendor/
 O programa também encontra o LibreOffice Portable do PortableApps.com em
 `vendor\LibreOfficePortable` e uma instalação normal em `C:\Program Files\LibreOffice`.
 
-## Próximas etapas
+## IA local (Assistente)
 
-- `vendor/models/`: modelos de IA locais (etapa 2).
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\setup_ia.ps1
+```
+
+Baixa o llama.cpp oficial (só CPU) e o modelo Qwen3.5-4B, confere o SHA-256 de
+cada um e deixa assim:
+
+```
+vendor/
+├── llama/llama-server.exe
+└── models/Qwen3.5-4B-Q4_K_M.gguf
+```
+
+Para trocar de modelo, basta pôr outro arquivo `.gguf` em `vendor/models/` (o
+programa usa o maior que encontrar).

@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Baixa o LibreOffice oficial e extrai uma cópia portátil em vendor\libreoffice.
 

@@ -67,6 +67,39 @@ def _kill_tree(pid: int) -> None:
     psutil.wait_procs(procs, timeout=5)
 
 
+def convert_in_subprocess(src: Path, target: Format, options: ConversionOptions,
+                          out_dir: Path | None = None, on_progress=None,
+                          cancelled=lambda: False) -> tuple[Path, list[str]]:
+    """Converte um arquivo num processo separado e espera o resultado.
+
+    Usado pelo Assistente (que já roda numa thread própria). Mesmo isolamento
+    da tela Converter: um travamento do conversor não derruba o programa.
+    """
+    ctx = mp.get_context("spawn")
+    events: mp.Queue = ctx.Queue()
+    process = ctx.Process(target=_run_batch, args=(Job([src], target, options, out_dir), events), daemon=True)
+    process.start()
+    try:
+        while True:
+            if cancelled():
+                _kill_tree(process.pid)
+                raise ConversionError("Conversão cancelada.")
+            try:
+                event = events.get(timeout=0.1)
+            except queue.Empty:
+                if not process.is_alive():
+                    raise ConversionError("O processo de conversão foi encerrado inesperadamente.")
+                continue
+            if event[0] == "progress" and on_progress:
+                on_progress(event[2], event[3])
+            elif event[0] == "done":
+                return Path(event[2]), list(event[3])
+            elif event[0] == "error":
+                raise ConversionError(event[2])
+    finally:
+        process.join(5)
+
+
 class ConversionWorker(QThread):
     started_file = Signal(int)
     progress = Signal(int, object, str)  # índice, fração (float ou None), mensagem

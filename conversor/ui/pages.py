@@ -33,7 +33,6 @@ from .widgets import (
     Choice,
     FileRow,
     Segmented,
-    SheetIcon,
     SheetPair,
     Summary,
     ToolCard,
@@ -622,81 +621,6 @@ class ConvertPage(QWidget):
                                     "Espere a conversão terminar ou clique em Parar.")
             return
         self.back_requested.emit()
-
-
-# --------------------------------------------------------------------------- #
-# Assistente (etapa 2)
-# --------------------------------------------------------------------------- #
-class AssistantPage(QWidget):
-    def __init__(self, parent=None) -> None:
-        super().__init__(parent)
-        self.setObjectName("Desk")
-        root = QVBoxLayout(self)
-        root.setContentsMargins(40, 36, 40, 32)
-        root.setSpacing(20)
-        root.addLayout(_header(
-            "Assistente",
-            "Na próxima versão, você vai poder anexar um arquivo e pedir o que quiser com suas "
-            "palavras. Tudo continua no seu computador, inclusive a inteligência artificial.",
-        ))
-
-        chat = QFrame()
-        chat.setObjectName("Paper")
-        lift(chat, blur=20, alpha=12)
-        lay = QVBoxLayout(chat)
-        lay.setContentsMargins(24, 22, 24, 18)
-        lay.setSpacing(14)
-
-        def bubble(text: str, mine: bool) -> QHBoxLayout:
-            row = QHBoxLayout()
-            msg = label(text, None, wrap=True)
-            msg.setFixedWidth(360 if mine else 440)
-            bg = theme.ACCENT_TINT if mine else theme.PAPER_SOFT
-            msg.setStyleSheet(f"background: {bg}; border-radius: 12px; padding: 10px 14px;")
-            if mine:
-                row.addStretch()
-            row.addWidget(msg)
-            if not mine:
-                row.addStretch()
-            return row
-
-        attachment = QHBoxLayout()
-        attachment.addStretch()
-        attachment.addWidget(SheetIcon(Format.PDF, 34))
-        attachment.addWidget(label("contrato-escaneado.pdf", "H3"))
-        lay.addLayout(attachment)
-        lay.addLayout(bubble("Transforma esse contrato escaneado num Word que eu consiga editar.", True))
-        lay.addLayout(bubble(
-            "Esse PDF é escaneado: as páginas são imagens, sem texto. Vou ler o texto com OCR "
-            "e montar o Word mantendo as cláusulas e a tabela de honorários.", False))
-        lay.addStretch()
-
-        composer = QHBoxLayout()
-        composer.setSpacing(8)
-        attach = QPushButton()
-        attach.setObjectName("IconButton")
-        attach.setIcon(icons.icon("upload", theme.INK_FAINT, 18))
-        field = QLineEdit()
-        field.setPlaceholderText("Ex.: junte estes dois PDFs e transforme em PowerPoint")
-        send = QPushButton("Enviar")
-        send.setObjectName("Primary")
-        for w in (attach, field, send):
-            w.setEnabled(False)
-        composer.addWidget(attach)
-        composer.addWidget(field, 1)
-        composer.addWidget(send)
-        lay.addLayout(composer)
-        root.addWidget(chat, 1)
-
-        note = QHBoxLayout()
-        note.setSpacing(8)
-        lock = QLabel()
-        lock.setPixmap(icons.pixmap("lock", theme.INK_SOFT, 16))
-        note.addWidget(lock)
-        note.addWidget(label(
-            "Exemplo de como vai funcionar. Os modelos de IA rodam na própria máquina, sem internet.",
-            "Muted", wrap=True), 1)
-        root.addLayout(note)
 
 
 # --------------------------------------------------------------------------- #

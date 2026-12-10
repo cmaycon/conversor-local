@@ -22,7 +22,8 @@ from PySide6.QtWidgets import (
 
 from .. import __version__
 from . import icons, theme
-from .pages import AssistantPage, ConvertPage, SettingsPage, ToolsPage
+from .assistant_page import AssistantPage
+from .pages import ConvertPage, SettingsPage, ToolsPage
 from .settings import Settings
 from .widgets import BrandMark, label
 
@@ -51,7 +52,7 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         self.tools_page = ToolsPage()
         self.convert_page = ConvertPage(self.settings)
-        self.assistant_page = AssistantPage()
+        self.assistant_page = AssistantPage(self.settings)
         self.settings_page = SettingsPage(self.settings)
         for page in (self.tools_page, self.convert_page, self.assistant_page, self.settings_page):
             self.stack.addWidget(page)
@@ -141,6 +142,7 @@ class MainWindow(QMainWindow):
                 return
             self.convert_page.worker.cancel()
             self.convert_page.worker.wait(8000)
+        self.assistant_page.shutdown()  # fecha o motor de IA junto com o programa
         event.accept()
 
 
