@@ -42,3 +42,12 @@ vendor/
 
 Para trocar de modelo, basta pôr outro arquivo `.gguf` em `vendor/models/` (o
 programa usa o maior que encontrar).
+
+## OCR (PDFs escaneados)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\setup_ocr.ps1
+```
+
+O Tesseract já vem dentro do PyMuPDF; o script baixa só os idiomas português e
+inglês (`tessdata_best`, versão fixa, SHA-256 conferido) para `vendor/tessdata/`.

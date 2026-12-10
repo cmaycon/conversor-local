@@ -60,6 +60,8 @@ class ConversionOptions:
     image_dpi: int = 150
     # Caminho do soffice.exe (vazio = detectar automaticamente)
     libreoffice_path: str = ""
+    # Ler o texto de páginas escaneadas com OCR (se os idiomas estiverem instalados)
+    ocr: bool = True
 
 
 class ConversionError(Exception):

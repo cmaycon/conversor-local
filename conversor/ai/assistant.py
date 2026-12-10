@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Callable
 
 from ..core import ConversionOptions, Format, Mode, has_modes, uses_engine
+from ..core.converters import ocr
 from .analysis import FileReport, analyze
 from .server import LlamaServer
 
@@ -33,7 +34,8 @@ O que o programa sabe fazer:
 mantendo a aparência (cada página fica igual, com o texto editável por cima) ou em texto \
 corrido (fácil de editar, mas o visual muda).
 - Word ou PowerPoint → PDF, igual ao original.
-Ainda não sabe: ler texto de PDF escaneado (OCR), juntar ou dividir arquivos, traduzir, \
+- PDF escaneado: lê o texto por OCR, no próprio computador (pode ter pequenos erros de leitura).
+Ainda não sabe: juntar ou dividir arquivos, traduzir, \
 resumir ou mudar o conteúdo. Se pedirem, diga com honestidade que ainda não dá e ofereça o \
 que dá.
 
@@ -145,7 +147,7 @@ def mode_question(report: FileReport, target: Format) -> Question | None:
     pair = (src, target)
 
     if pair == (Format.PDF, Format.PPTX):
-        if flags.get("scanned"):
+        if flags.get("scanned") and not ocr.is_available():
             return None  # não há texto para deixar editável
         options = [
             Option(APPEARANCE, "Texto editável", "Cada página vira um slide igual, com o texto editável por cima."),
@@ -167,9 +169,13 @@ def mode_question(report: FileReport, target: Format) -> Question | None:
     }[pair])
 
     if pair == (Format.PDF, Format.DOCX):
-        if flags.get("scanned"):
-            reason = ("O PDF é escaneado: o texto ainda não fica editável em nenhum dos jeitos. "
-                      "Recomendo manter a aparência.")
+        if flags.get("scanned") and ocr.is_available():
+            reason = ("O PDF é escaneado: vou ler o texto por OCR. Mantendo a aparência, o texto "
+                      "lido fica por cima da página original; no texto corrido, vira um documento simples.")
+            first = APPEARANCE
+        elif flags.get("scanned"):
+            reason = ("O PDF é escaneado e o OCR não está instalado: o texto não fica editável "
+                      "em nenhum dos jeitos. Recomendo manter a aparência.")
             first = APPEARANCE
         elif flags.get("designed"):
             reason = "Como o PDF é bem diagramado, recomendo manter a aparência."

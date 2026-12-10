@@ -17,6 +17,7 @@ from functools import lru_cache
 
 import pymupdf
 
+from . import ocr
 from .common import clean_symbol_text
 
 _SUBSET_PREFIX = re.compile(r"^[A-Z]{6}\+")
@@ -44,12 +45,14 @@ class TextRun:
     bold: bool
     italic: bool
     color: tuple[int, int, int]
+    bbox: tuple[float, float, float, float] | None = None  # só no OCR: onde a palavra está na imagem
 
 
 @dataclass
 class TextLine:
     runs: list[TextRun]
     pitch: float  # distância até a linha seguinte (pt): vira espaçamento exato
+    bbox: tuple[float, float, float, float] = (0, 0, 0, 0)
 
 
 @dataclass
@@ -68,6 +71,7 @@ class PageLayout:
     boxes: list[TextBox]
     raw_blocks: list[dict]  # usado para apagar o texto do fundo
     substituted: set[str] = field(default_factory=set)  # fontes que não estão instaladas
+    ocr: bool = False  # texto lido por OCR (página escaneada)
 
 
 def _key(name: str) -> str:
@@ -143,21 +147,27 @@ def _continues(group: list[dict], line: dict) -> bool:
     return same_left and below and close
 
 
-def _group_lines(page: pymupdf.Page) -> list[list[dict]]:
+def _line_text(line: dict) -> str:
+    return "".join(s["text"] for s in line["spans"])
+
+
+def _group_lines(page: pymupdf.Page, textpage=None) -> list[list[dict]]:
     """Grupos de linhas horizontais empilhadas e alinhadas.
 
     O MuPDF às vezes junta num mesmo bloco linhas lado a lado (células de
     tabela, marcador + texto da lista). Só mantemos juntas as linhas
     empilhadas e alinhadas; o resto vira caixas separadas na posição exata.
     """
-    data = page.get_text("dict", flags=pymupdf.TEXTFLAGS_TEXT)
+    data = page.get_text("dict", flags=pymupdf.TEXTFLAGS_TEXT, textpage=textpage)
     groups: list[list[dict]] = []
     for block in data["blocks"]:
         if block.get("type") != 0:
             continue
         current: list[dict] = []
         for line in block["lines"]:
-            if not _is_horizontal(line) or not any(s["text"].strip() for s in line["spans"]):
+            if not _is_horizontal(line) or not _line_text(line).strip():
+                continue
+            if textpage is not None and ocr.is_noise(_line_text(line)):
                 continue
             if current and _continues(current, line):
                 current.append(line)
@@ -183,7 +193,7 @@ def _pitch(lines: list[dict], i: int) -> float:
     return pitch
 
 
-def _runs(line: dict, substituted: set[str]) -> list[TextRun]:
+def _runs(line: dict, substituted: set[str], from_ocr: bool = False) -> list[TextRun]:
     runs = []
     prev_x1 = None
     for span in line["spans"]:
@@ -197,10 +207,15 @@ def _runs(line: dict, substituted: set[str]) -> list[TextRun]:
         prev_x1 = span["bbox"][2]
         color = span.get("color", 0)
         raw = span["font"].lower()
-        font = font_override or font_name(span["font"])
-        resolved, swapped = resolve_font(font, span["flags"])
-        if swapped:
-            substituted.add(font)
+        if from_ocr:
+            # O OCR não sabe a fonte; a cor vem depois, medida na imagem
+            resolved, raw = "Arial", ""
+            text = ocr.clean_word(text)
+        else:
+            font = font_override or font_name(span["font"])
+            resolved, swapped = resolve_font(font, span["flags"])
+            if swapped:
+                substituted.add(font)
         runs.append(TextRun(
             text=text,
             font=resolved,
@@ -208,12 +223,15 @@ def _runs(line: dict, substituted: set[str]) -> list[TextRun]:
             bold=bool(span["flags"] & _FLAG_BOLD) or "bold" in raw,
             italic=bool(span["flags"] & _FLAG_ITALIC) or "italic" in raw,
             color=((color >> 16) & 255, (color >> 8) & 255, color & 255),
+            bbox=tuple(span["bbox"]) if from_ocr else None,
         ))
     return runs
 
 
-def read_page(page: pymupdf.Page) -> PageLayout:
-    groups = _group_lines(page)
+def read_page(page: pymupdf.Page, use_ocr: bool = False) -> PageLayout:
+    """Layout da página. Com ``use_ocr``, páginas escaneadas são lidas por OCR."""
+    from_ocr = use_ocr and ocr.is_available() and ocr.page_needs_ocr(page)
+    groups = _group_lines(page, ocr.textpage(page) if from_ocr else None)
     substituted: set[str] = set()
     boxes = []
     for lines in groups:
@@ -223,13 +241,13 @@ def read_page(page: pymupdf.Page) -> PageLayout:
         y1 = max(ln["bbox"][3] for ln in lines)
         box = TextBox(x0, y0, max(x1 - x0, 1), max(y1 - y0, 1))
         for i, line in enumerate(lines):
-            runs = _runs(line, substituted)
+            runs = _runs(line, substituted, from_ocr)
             if runs:
-                box.lines.append(TextLine(runs, _pitch(lines, i)))
+                box.lines.append(TextLine(runs, _pitch(lines, i), tuple(line["bbox"])))
         if box.lines:
             boxes.append(box)
     blocks = [{"lines": lines} for lines in groups]
-    return PageLayout(page.rect.width, page.rect.height, boxes, blocks, substituted)
+    return PageLayout(page.rect.width, page.rect.height, boxes, blocks, substituted, from_ocr)
 
 
 def font_warning(substituted: set[str]) -> list[str]:
@@ -246,6 +264,10 @@ def background_png(doc: pymupdf.Document, index: int, layout: PageLayout | None,
     """Imagem da página; se houver layout, sem o texto que será recriado por cima."""
     if not layout or not layout.boxes:
         return doc[index].get_pixmap(dpi=dpi).tobytes("png")
+    if layout.ocr:
+        # O texto escaneado faz parte da imagem: é apagado nos pixels
+        png = doc[index].get_pixmap(dpi=dpi).tobytes("png")
+        return ocr.refine_and_erase(png, layout, dpi / 72)
     tmp = pymupdf.open()
     try:
         tmp.insert_pdf(doc, from_page=index, to_page=index)

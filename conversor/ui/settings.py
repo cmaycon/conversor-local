@@ -18,6 +18,7 @@ class Settings:
     libreoffice_path: str = ""
     image_dpi: int = 150
     editable_text: bool = True
+    ocr: bool = True
     output_dir: str = ""  # vazio = mesma pasta do arquivo de origem
 
     @classmethod
@@ -45,6 +46,7 @@ class Settings:
             engine=Engine(self.engine),
             mode=Mode(self.mode),
             editable_text=self.editable_text,
+            ocr=self.ocr,
             image_dpi=self.image_dpi,
             libreoffice_path=self.libreoffice_path,
         )

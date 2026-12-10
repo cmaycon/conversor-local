@@ -21,6 +21,7 @@ from docx.oxml import parse_xml
 from docx.shared import Emu, Pt
 
 from ..formats import ConversionOptions
+from . import ocr
 from .common import Progress, open_pdf, scanned_warning
 from .pdf_layout import TextBox, TextLine, background_png, font_warning, read_page
 
@@ -148,10 +149,15 @@ def convert(src: Path, dst: Path, options: ConversionOptions, progress: Progress
     ids = _Ids()
     try:
         substituted: set[str] = set()
-        warnings = scanned_warning(pdf)
+        use_ocr = options.editable_text and options.ocr and ocr.is_available()
+        ocr_pages = 0
+        warnings = scanned_warning(pdf, ocr_ready=use_ocr)
         total = pdf.page_count
         for i, page in enumerate(pdf):
-            progress(i / total, f"Montando página {i + 1} de {total}")
+            if use_ocr and ocr.page_needs_ocr(page):
+                progress(i / total, f"Lendo o texto da página {i + 1} de {total} (OCR)…")
+            else:
+                progress(i / total, f"Montando página {i + 1} de {total}")
             rect = page.rect
             scale = min(1.0, MAX_PAGE_PT / max(rect.width, rect.height))
             width, height = rect.width * scale, rect.height * scale
@@ -159,9 +165,10 @@ def convert(src: Path, dst: Path, options: ConversionOptions, progress: Progress
             section = word.sections[0] if i == 0 else word.add_section(WD_SECTION.NEW_PAGE)
             _setup_section(section, width, height)
 
-            layout = read_page(page) if options.editable_text else None
+            layout = read_page(page, use_ocr) if options.editable_text else None
             if layout:
                 substituted |= layout.substituted
+                ocr_pages += layout.ocr
             png = background_png(pdf, i, layout, options.image_dpi)
             rid, _image = word.part.get_or_add_image(io.BytesIO(png))
 
@@ -171,7 +178,7 @@ def convert(src: Path, dst: Path, options: ConversionOptions, progress: Progress
             para._p.append(parse_xml(_background_xml(ids, rid, width, height)))
             for box in layout.boxes if layout else []:
                 para._p.append(parse_xml(_text_box_xml(ids, box, scale)))
-        warnings += font_warning(substituted)
+        warnings += font_warning(substituted) + ocr.warning(ocr_pages)
     finally:
         pdf.close()
 

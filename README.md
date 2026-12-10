@@ -30,6 +30,9 @@ Na conversão para Word ou PowerPoint você escolhe como quer o resultado:
 - **Texto corrido**: o conteúdo vira um documento simples (ou slides com
   tópicos), fácil de editar.
 
+PDFs **escaneados** (só imagem) também viram texto editável: o programa lê o
+texto das páginas com OCR, no próprio computador.
+
 ## Assistente com IA, 100% local
 
 Na aba **Assistente** você anexa o arquivo e escreve o que precisa, do seu
@@ -60,11 +63,16 @@ e, para o Assistente, uns 4 GB de memória RAM livres.
    powershell -ExecutionPolicy Bypass -File scripts\setup_ia.ps1
    ```
 
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\setup_ocr.ps1
+   ```
+
    O primeiro baixa o LibreOffice, usado para gerar PDFs (~370 MB de download,
    1,5 GB depois de extraído). O segundo baixa a IA (~3 GB) e é opcional: sem
-   ele, só o Assistente fica de fora. Os
-   dois baixam das fontes oficiais, conferem a integridade dos arquivos e
-   guardam tudo dentro da pasta do programa, sem instalar nada no Windows.
+   ele, só o Assistente fica de fora. O terceiro baixa os idiomas português e
+   inglês do OCR (~23 MB), para ler PDFs escaneados. Todos baixam das fontes
+   oficiais, conferem a integridade dos arquivos e guardam tudo dentro da pasta
+   do programa, sem instalar nada no Windows.
 
 3. **Abra o programa.** Dê dois cliques em **`iniciar.bat`**. Na primeira vez ele
    prepara o ambiente do Python e baixa as bibliotecas, o que leva um ou dois
@@ -87,7 +95,8 @@ cada conversão ou deixá-lo como padrão em **Configurações**.
 
 ## Limitações atuais
 
-- PDFs **escaneados** (só imagem) ainda não ganham texto editável.
+- O texto lido por OCR pode ter pequenos erros (confira nomes e números), e
+  cada página escaneada leva alguns segundos.
 - Ainda é preciso ter o Python instalado. Um pacote que roda sem Python e sem
   nenhuma instalação está nos planos.
 - No modo **Manter a aparência**, formas e ícones ficam no fundo da página: o

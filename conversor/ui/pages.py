@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..core import Engine, Format, Mode, has_modes, uses_engine
+from ..core.converters import ocr
 from ..core.engines import libreoffice, msoffice
 from . import icons, theme
 from .settings import Settings
@@ -57,7 +58,7 @@ TOOLS: list[Tool] = [
     Tool(Format.PDF, Format.DOCX, "PDF para Word",
          "Páginas iguais, com texto editável.",
          "Escolha entre manter a aparência de cada página, com o texto editável por cima, ou "
-         "levar o conteúdo para um texto corrido. PDFs escaneados ainda não ficam editáveis."),
+         "levar o conteúdo para um texto corrido. Em PDFs escaneados, o texto é lido por OCR."),
     Tool(Format.PDF, Format.PPTX, "PDF para PowerPoint",
          "Cada página vira um slide.",
          "Cada página vira um slide com a mesma aparência, e o texto fica editável por cima."),
@@ -683,6 +684,18 @@ class SettingsPage(QScrollArea):
         lay.addWidget(self.editable)
         root.addWidget(panel)
 
+        # OCR
+        panel, lay = self._panel("PDF escaneado", "Ler o texto de páginas que são só imagem (OCR), "
+                                 "no próprio computador. Leva alguns segundos por página.")
+        self.ocr = QCheckBox("Ler o texto de PDFs escaneados")
+        self.ocr.setChecked(settings.ocr)
+        self.ocr.toggled.connect(self._save)
+        lay.addWidget(self.ocr)
+        self.ocr_status = label("", "Muted")
+        self.ocr_status.setWordWrap(True)
+        lay.addWidget(self.ocr_status)
+        root.addWidget(panel)
+
         # Imagens e saída
         panel, lay = self._panel("Imagens e pasta de saída", "Qualidade das imagens de páginas e "
                                  "fundos de slide. Mais qualidade gera arquivos maiores.")
@@ -753,6 +766,11 @@ class SettingsPage(QScrollArea):
             self._set_status(self.lo_status, False,
                              "LibreOffice não encontrado. Rode scripts\\setup_libreoffice.ps1 "
                              "para colocá-lo na pasta do programa.")
+        if ocr.is_available():
+            self.ocr_status.setText("Idiomas instalados: " + ocr.languages().replace("por", "português")
+                                    .replace("eng", "inglês").replace("+", " e ") + ".")
+        else:
+            self.ocr_status.setText("Idiomas não instalados. Rode scripts\\setup_ocr.ps1 (cerca de 25 MB).")
         if msoffice.is_available():
             self._set_status(self.office_status, True, "Microsoft Office instalado nesta máquina.")
         else:
@@ -764,6 +782,7 @@ class SettingsPage(QScrollArea):
         s.libreoffice_path = self.lo_path.text().strip()
         s.mode = self.mode.value().value
         s.editable_text = self.editable.isChecked()
+        s.ocr = self.ocr.isChecked()
         s.image_dpi = int(self.dpi.value())
         s.output_dir = self.out_dir.text().strip()
         s.save()

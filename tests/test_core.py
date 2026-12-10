@@ -27,6 +27,7 @@ from conversor.core import (  # noqa: E402
     convert,
     output_path,
 )
+from conversor.core.converters import ocr  # noqa: E402
 from conversor.core.engines import libreoffice, msoffice  # noqa: E402
 import make_samples  # noqa: E402
 
@@ -105,6 +106,46 @@ def test_pdf_to_docx_visual(samples: Path, editable: bool) -> None:
         assert any("ação, você" in t for t in texts)
     else:
         assert texts == []
+
+
+needs_ocr = pytest.mark.skipif(not ocr.is_available(), reason="idiomas do OCR não instalados")
+
+
+@pytest.fixture()
+def scanned_pdf(samples: Path) -> Path:
+    """O texto.pdf "escaneado": cada página vira só uma imagem."""
+    src = pymupdf.open(samples / "texto.pdf")
+    out = pymupdf.open()
+    for page in src:
+        png = page.get_pixmap(dpi=200).tobytes("png")
+        out.new_page(width=page.rect.width, height=page.rect.height).insert_image(page.rect, stream=png)
+    out.save(samples / "escaneado.pdf")
+    return samples / "escaneado.pdf"
+
+
+@needs_ocr
+def test_ocr_visual(scanned_pdf: Path) -> None:
+    result = convert(scanned_pdf, Format.DOCX, ConversionOptions(mode=Mode.VISUAL))
+    texts = " ".join(text_box_texts(Document(str(result.output))))
+    assert "Título da página 1" in texts
+    assert "acentuação" in texts
+    assert any("OCR" in w for w in result.warnings)
+
+
+@needs_ocr
+def test_ocr_flow(scanned_pdf: Path) -> None:
+    result = convert(scanned_pdf, Format.DOCX, ConversionOptions(mode=Mode.STRUCTURAL))
+    text = "\n".join(p.text for p in Document(str(result.output)).paragraphs)
+    assert "Título da página 2" in text
+    assert "acentuação" in text
+    assert not list(scanned_pdf.parent.glob("*.ocr-tmp.pdf"))  # sem sobras
+
+
+def test_ocr_off_keeps_image(scanned_pdf: Path) -> None:
+    options = ConversionOptions(mode=Mode.VISUAL, ocr=False)
+    result = convert(scanned_pdf, Format.DOCX, options)
+    assert text_box_texts(Document(str(result.output))) == []
+    assert any("escaneado" in w for w in result.warnings)
 
 
 @pytest.mark.parametrize("editable", [True, False])

@@ -12,6 +12,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..core.converters import ocr
 from ..core.formats import Format, UnsupportedFormatError
 
 SAMPLE_CHARS = 600
@@ -87,13 +88,19 @@ def _analyze_pdf(report: FileReport) -> None:
             "Formas desenhadas por página (média)": round(drawings / n),
             "Diagramação": "elaborada (caixas, cores, ícones)" if designed else "simples (texto corrido)",
         })
-        if coverage == 0:
-            report.notes.append(
-                "o PDF é escaneado: as páginas são só imagens. Ainda não há OCR, então o texto "
-                "não ficará editável em nenhuma conversão."
-            )
-        elif coverage < 0.5:
-            report.notes.append("várias páginas são escaneadas; o texto delas não ficará editável.")
+        if coverage < 0.5:
+            which = ("o PDF é escaneado (as páginas são só imagens)" if coverage == 0
+                     else "várias páginas são escaneadas")
+            if ocr.is_available():
+                report.notes.append(
+                    f"{which}. O programa lê o texto por OCR na conversão (alguns segundos por "
+                    "página); o texto lido pode ter pequenos erros."
+                )
+            else:
+                report.notes.append(
+                    f"{which}. O OCR não está instalado (scripts\\setup_ocr.ps1), então o texto "
+                    "dessas páginas não ficará editável."
+                )
         if designed:
             report.notes.append(
                 "por ser bem diagramado, em Word o modo 'aparencia' fica fiel; o modo "

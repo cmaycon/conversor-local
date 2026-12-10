@@ -62,12 +62,16 @@ def text_coverage(doc: pymupdf.Document) -> float:
     return with_text / doc.page_count
 
 
-def scanned_warning(doc: pymupdf.Document) -> list[str]:
+def scanned_warning(doc: pymupdf.Document, ocr_ready: bool = False) -> list[str]:
+    """Aviso para PDFs escaneados. Com o OCR pronto, o aviso vem do próprio OCR."""
+    if ocr_ready:
+        return []
     coverage = text_coverage(doc)
     if coverage == 0:
         return [
             "O PDF parece ser escaneado (só imagens, sem texto). O resultado terá "
-            "as páginas como imagem; texto editável exigirá OCR (módulo de IA)."
+            "as páginas como imagem. Para ler o texto, instale o OCR "
+            "(scripts\\setup_ocr.ps1) e deixe-o ligado em Configurações."
         ]
     if coverage < 0.5:
         return ["Várias páginas do PDF parecem escaneadas; o texto delas não ficará editável."]

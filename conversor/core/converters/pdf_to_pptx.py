@@ -17,6 +17,7 @@ from pptx.enum.text import MSO_AUTO_SIZE
 from pptx.util import Emu, Pt
 
 from ..formats import ConversionOptions
+from . import ocr
 from .common import Progress, open_pdf, scanned_warning
 from .pdf_layout import TextBox, background_png, font_warning, read_page
 
@@ -60,7 +61,9 @@ def convert(src: Path, dst: Path, options: ConversionOptions, progress: Progress
     doc = open_pdf(src)
     try:
         substituted: set[str] = set()
-        warnings = scanned_warning(doc)
+        use_ocr = options.editable_text and options.ocr and ocr.is_available()
+        ocr_pages = 0
+        warnings = scanned_warning(doc, ocr_ready=use_ocr)
 
         # O PowerPoint tem um único tamanho de slide: usamos o da 1ª página.
         first = doc[0].rect
@@ -74,15 +77,19 @@ def convert(src: Path, dst: Path, options: ConversionOptions, progress: Progress
 
         total = doc.page_count
         for i, page in enumerate(doc):
-            progress(i / total, f"Montando slide {i + 1} de {total}")
+            if use_ocr and ocr.page_needs_ocr(page):
+                progress(i / total, f"Lendo o texto da página {i + 1} de {total} (OCR)…")
+            else:
+                progress(i / total, f"Montando slide {i + 1} de {total}")
             rect = page.rect
             scale = min(slide_w / rect.width, slide_h / rect.height)
             off_x = (slide_w - rect.width * scale) / 2
             off_y = (slide_h - rect.height * scale) / 2
 
-            layout = read_page(page) if options.editable_text else None
+            layout = read_page(page, use_ocr) if options.editable_text else None
             if layout:
                 substituted |= layout.substituted
+                ocr_pages += layout.ocr
             png = background_png(doc, i, layout, options.image_dpi)
 
             slide = prs.slides.add_slide(blank)
@@ -98,7 +105,7 @@ def convert(src: Path, dst: Path, options: ConversionOptions, progress: Progress
                 "O PDF tem páginas de tamanhos diferentes; elas foram ajustadas ao "
                 "tamanho do primeiro slide."
             )
-        warnings += font_warning(substituted)
+        warnings += font_warning(substituted) + ocr.warning(ocr_pages)
     finally:
         doc.close()
 
