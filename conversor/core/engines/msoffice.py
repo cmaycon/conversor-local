@@ -45,14 +45,18 @@ def to_pdf(src: Path, dst: Path) -> None:
     import pythoncom
     import win32com.client
 
+    if fmt not in (Format.DOCX, Format.PPTX):
+        raise ConversionError("O motor Microsoft Office só converte Word e PowerPoint.")
+    export = _word_to_pdf if fmt is Format.DOCX else _powerpoint_to_pdf
+
     pythoncom.CoInitialize()
     try:
-        if fmt is Format.DOCX:
-            _word_to_pdf(win32com.client, src, dst)
-        elif fmt is Format.PPTX:
-            _powerpoint_to_pdf(win32com.client, src, dst)
-        else:
-            raise ConversionError("O motor Microsoft Office só converte Word e PowerPoint.")
+        # De vez em quando o Office termina a exportação sem erro e sem gerar o
+        # arquivo (instância anterior ainda fechando, por exemplo): tenta de novo.
+        for _attempt in range(2):
+            export(win32com.client, src, dst)
+            if dst.is_file() and dst.stat().st_size > 0:
+                break
     except ConversionError:
         raise
     except Exception as exc:  # erros COM vêm com mensagens pouco amigáveis

@@ -7,7 +7,7 @@ from typing import Callable
 
 from ..engines import office_to_pdf
 from ..formats import ConversionOptions, Format, Mode
-from . import docx_to_pptx, pdf_to_docx, pdf_to_pptx, pptx_to_docx
+from . import docx_to_pptx, pdf_to_docx, pdf_to_docx_layout, pdf_to_pptx, pptx_to_docx
 from .common import Progress
 
 Converter = Callable[[Path, Path, ConversionOptions, Progress], list[str]]
@@ -30,7 +30,7 @@ def _by_mode(visual: Converter, structural: Converter) -> Converter:
 CONVERTERS: dict[tuple[Format, Format], Converter] = {
     (Format.DOCX, Format.PDF): _office_to_pdf,
     (Format.PPTX, Format.PDF): _office_to_pdf,
-    (Format.PDF, Format.DOCX): pdf_to_docx.convert,
+    (Format.PDF, Format.DOCX): _by_mode(pdf_to_docx_layout.convert, pdf_to_docx.convert),
     (Format.PDF, Format.PPTX): pdf_to_pptx.convert,
     (Format.DOCX, Format.PPTX): _by_mode(docx_to_pptx.convert_visual, docx_to_pptx.convert_structural),
     (Format.PPTX, Format.DOCX): _by_mode(pptx_to_docx.convert_visual, pptx_to_docx.convert_structural),
@@ -45,4 +45,4 @@ def uses_engine(src: Format, dst: Format, mode: Mode) -> bool:
 
 
 def has_modes(src: Format, dst: Format) -> bool:
-    return {src, dst} == {Format.DOCX, Format.PPTX}
+    return {src, dst} == {Format.DOCX, Format.PPTX} or (src, dst) == (Format.PDF, Format.DOCX)

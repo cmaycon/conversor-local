@@ -1,7 +1,8 @@
 """PowerPoint -> Word.
 
 Modo visual: PowerPoint -> PDF (motor escolhido) -> cada slide vira uma
-página do Word com a imagem do slide.
+página do Word do mesmo tamanho, com o fundo do slide e o texto editável em
+caixas por cima (veja pdf_to_docx_layout).
 Modo estrutural: título do slide vira título no Word, textos viram
 parágrafos/tópicos, tabelas e imagens são mantidas.
 """
@@ -13,15 +14,14 @@ import tempfile
 from pathlib import Path
 
 from docx import Document
-from docx.enum.section import WD_ORIENT
-from docx.enum.text import WD_BREAK
-from docx.shared import Cm, Emu
+from docx.shared import Emu
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE, PP_PLACEHOLDER
 
 from ..engines import office_to_pdf
 from ..formats import ConversionError, ConversionOptions
-from .common import Progress, render_pages
+from . import pdf_to_docx_layout
+from .common import Progress
 
 TITLE_TYPES = {PP_PLACEHOLDER.TITLE, PP_PLACEHOLDER.CENTER_TITLE}
 SKIP_TYPES = {
@@ -40,34 +40,7 @@ def convert_visual(src: Path, dst: Path, options: ConversionOptions, progress: P
         pdf = Path(tmp) / (src.stem + ".pdf")
         progress(None, f"Gerando PDF intermediário ({options.engine.label})…")
         office_to_pdf(src, pdf, options)
-
-        doc = Document()
-        section = doc.sections[0]
-        pages = list(render_pages(pdf, options.image_dpi, progress))
-        if not pages:
-            raise ConversionError("A apresentação não tem slides.")
-
-        _, pw, ph = pages[0]
-        if pw > ph:  # slides deitados => página em paisagem
-            section.orientation = WD_ORIENT.LANDSCAPE
-            section.page_width, section.page_height = section.page_height, section.page_width
-        for side in ("left_margin", "right_margin", "top_margin", "bottom_margin"):
-            setattr(section, side, Cm(1.27))
-        usable_w = section.page_width - section.left_margin - section.right_margin
-        usable_h = section.page_height - section.top_margin - section.bottom_margin
-
-        for i, (png, w, h) in enumerate(pages):
-            # Proporção da imagem limitada pela largura e pela altura úteis
-            ratio = min(usable_w / w, (usable_h * 0.97) / h)
-            para = doc.add_paragraph() if i == 0 else doc.paragraphs[-1]
-            run = para.add_run()
-            if i > 0:
-                run.add_break(WD_BREAK.PAGE)
-            run.add_picture(io.BytesIO(png), width=Emu(int(w * ratio)))
-
-        progress(1.0, "Salvando documento…")
-        doc.save(str(dst))
-    return []
+        return pdf_to_docx_layout.convert(pdf, dst, options, progress)
 
 
 # --------------------------------------------------------------------------- #

@@ -6,9 +6,9 @@ máquina e funciona sem internet.
 
 | De ↓ / Para → | PDF | Word | PowerPoint |
 |---|:---:|:---:|:---:|
-| **PDF** | — | ✅ | ✅ |
-| **Word** | ✅ | — | ✅ (Visual / Estrutural) |
-| **PowerPoint** | ✅ | ✅ (Visual / Estrutural) | — |
+| **PDF** | — | ✅ (Aparência / Texto corrido) | ✅ |
+| **Word** | ✅ | — | ✅ (Aparência / Texto corrido) |
+| **PowerPoint** | ✅ | ✅ (Aparência / Texto corrido) | — |
 
 ## Como usar
 
@@ -36,12 +36,18 @@ Word → PDF e PowerPoint → PDF precisam de um programa que "desenhe" o docume
 
 O motor é escolhido em cada conversão e o padrão fica em **Configurações**.
 
-### Word ↔ PowerPoint: dois modos
+### Dois modos: aparência ou texto corrido
 
-- **Manter a aparência**: passa pelo PDF, então cada página vira um slide (ou
-  cada slide vira uma página).
-- **Conteúdo editável**: títulos viram slides e parágrafos viram tópicos (ou o
-  contrário). Fica fácil de editar, mas o layout original não é mantido. Rodapés
+Em PDF → Word, Word → PowerPoint e PowerPoint → Word você escolhe:
+
+- **Manter a aparência** (fiel e editável): cada página ou slide fica igual ao
+  original. Formas, cores, ícones e fotos viram o fundo da página e o texto é
+  recriado por cima em caixas editáveis, na mesma posição, fonte, tamanho e cor.
+  Se uma fonte do original não estiver instalada, ela é trocada por uma parecida
+  e o programa avisa.
+- **Conteúdo editável** (texto corrido): títulos viram slides e parágrafos viram
+  tópicos (ou o contrário); no PDF → Word, o texto vira um documento corrido com
+  tabelas. Fica fácil de editar, mas o layout original não é mantido. Rodapés
   repetidos em todos os slides são descartados.
 
 ### Linha de comando
@@ -57,17 +63,22 @@ O motor é escolhido em cada conversão e o padrão fica em **Configurações**.
 | Conversão | Técnica |
 |---|---|
 | Word/PowerPoint → PDF | LibreOffice headless ou Microsoft Office (COM) |
-| PDF → Word | [pdf2docx](https://github.com/ArtifexSoftware/pdf2docx) (análise de layout com PyMuPDF) |
-| PDF → PowerPoint | PyMuPDF: a página vira o fundo do slide, sem o texto; o texto é recriado por cima em caixas editáveis, na mesma posição, fonte e cor |
+| PDF → Word (aparência) | PyMuPDF: a página vira o fundo, sem o texto; o texto volta por cima em caixas de texto flutuantes do Word (DrawingML), na mesma posição, fonte e cor |
+| PDF → Word (texto corrido) | [pdf2docx](https://github.com/ArtifexSoftware/pdf2docx) (análise de layout com PyMuPDF) |
+| PDF → PowerPoint | A mesma técnica do PDF → Word (aparência), com o fundo e as caixas de texto no slide |
+| Word ↔ PowerPoint (aparência) | Motor de PDF → PDF → mesma técnica acima |
 | Word → PowerPoint (estrutural) | python-docx lê títulos, listas, tabelas e imagens → python-pptx monta os slides |
 | PowerPoint → Word (estrutural) | python-pptx lê títulos, textos, tabelas, imagens e notas → python-docx monta o documento |
 
 Limitações conhecidas:
 
 - PDFs **escaneados** (só imagem) não ganham texto editável. Isso virá com OCR no módulo de IA.
-- PDF para Word funciona bem com documentos de texto, mas PDFs muito diagramados
-  (caixas coloridas, colunas, ícones) saem com sobreposições. Esses casos também
-  são alvo do módulo de IA.
+- No modo **Manter a aparência**, formas e ícones fazem parte da imagem de fundo:
+  o texto é editável, mas as formas não. Cada linha ou parágrafo é uma caixa
+  separada, então o texto não "flui" de uma caixa para outra.
+- PDF → Word em **texto corrido** funciona bem com documentos de texto, mas PDFs
+  muito diagramados saem com sobreposições (use Manter a aparência). Reorganizar
+  esses documentos em texto corrido é tarefa para o módulo de IA.
 - No modo Estrutural, **gráficos** do PowerPoint não são convertidos (use o modo Visual).
 - Cancelar uma conversão no meio de uma etapa do **Microsoft Office** pode
   deixar um processo do Word/PowerPoint aberto em segundo plano.
@@ -114,8 +125,12 @@ o motor não está disponível.
 - [x] LibreOffice portátil com fontes embutidas (Carlito/Caladea)
 - [x] Interface redesenhada: arrastar e soltar na tela inicial, resumo de cada lote
 - [ ] Empacotamento portátil (pasta única com Python embutido, sem instalar nada)
-- [ ] Etapa 2: Assistente IA local (chat): OCR para PDFs escaneados, Docling para layouts
-      complexos e modelo de visão via llama.cpp para casos difíceis
+- [x] Modo "Manter a aparência" com texto editável em PDF → Word e PowerPoint → Word
+- [ ] Etapa 2: Assistente IA local (chat). A IA conhece as ferramentas do programa,
+      analisa o arquivo, pergunta como o usuário quer o resultado (só a aparência,
+      aparência com texto editável, texto corrido…) e escolhe o caminho: as
+      ferramentas prontas, OCR para PDFs escaneados, Docling para layouts complexos
+      ou um modelo de visão via llama.cpp para casos difíceis
 
 ## Licença
 

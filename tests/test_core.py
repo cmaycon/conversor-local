@@ -75,11 +75,36 @@ def test_corrupt_pdf_gives_friendly_error(tmp_path: Path) -> None:
     assert not (tmp_path / "ruim.docx").exists()  # nada pela metade
 
 
-def test_pdf_to_docx(samples: Path) -> None:
-    result = convert(samples / "texto.pdf", Format.DOCX)
+TXBX = "{http://schemas.microsoft.com/office/word/2010/wordprocessingShape}txbx"
+W_T = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t"
+
+
+def text_box_texts(doc) -> list[str]:
+    """Textos das caixas de texto flutuantes (modo "manter a aparência")."""
+    return ["".join(t.text for t in box.iter(W_T)) for box in doc.element.body.iter(TXBX)]
+
+
+def test_pdf_to_docx_structural(samples: Path) -> None:
+    result = convert(samples / "texto.pdf", Format.DOCX, ConversionOptions(mode=Mode.STRUCTURAL))
     text = "\n".join(p.text for p in Document(str(result.output)).paragraphs)
     assert "Título da página 1" in text
     assert "ação" in text
+
+
+@pytest.mark.parametrize("editable", [True, False])
+def test_pdf_to_docx_visual(samples: Path, editable: bool) -> None:
+    options = ConversionOptions(mode=Mode.VISUAL, editable_text=editable)
+    result = convert(samples / "texto.pdf", Format.DOCX, options)
+    doc = Document(str(result.output))
+    assert len(doc.sections) == 2  # uma seção (página) por página do PDF
+    assert abs(doc.sections[0].page_width.pt - 595) < 1  # mesmo tamanho (A4)
+    assert all(s.left_margin == 0 for s in doc.sections)
+    texts = text_box_texts(doc)
+    if editable:
+        assert "Título da página 1" in texts
+        assert any("ação, você" in t for t in texts)
+    else:
+        assert texts == []
 
 
 @pytest.mark.parametrize("editable", [True, False])
@@ -132,5 +157,7 @@ def test_visual_modes(samples: Path, engine: Engine) -> None:
     options = ConversionOptions(engine=engine, mode=Mode.VISUAL)
     pptx = convert(samples / "exemplo.docx", Format.PPTX, options)
     assert len(Presentation(str(pptx.output)).slides) >= 1
-    docx = convert(samples / "exemplo.pptx", Format.DOCX, options)
-    assert len(Document(str(docx.output)).inline_shapes) == 3  # um slide por página
+    docx = Document(str(convert(samples / "exemplo.pptx", Format.DOCX, options).output))
+    assert len(docx.sections) == 3  # um slide por página
+    assert docx.sections[0].page_width > docx.sections[0].page_height  # slide deitado
+    assert any("Apresentação de Exemplo" in t for t in text_box_texts(docx))

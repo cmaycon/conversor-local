@@ -56,9 +56,9 @@ class Tool:
 
 TOOLS: list[Tool] = [
     Tool(Format.PDF, Format.DOCX, "PDF para Word",
-         "Texto, tabelas e imagens editáveis.",
-         "Transforma o PDF num documento editável, mantendo tabelas e imagens. Funciona melhor "
-         "com PDFs gerados no computador; os escaneados ainda não ficam editáveis."),
+         "Páginas iguais, com texto editável.",
+         "Escolha entre manter a aparência de cada página, com o texto editável por cima, ou "
+         "levar o conteúdo para um texto corrido. PDFs escaneados ainda não ficam editáveis."),
     Tool(Format.PDF, Format.PPTX, "PDF para PowerPoint",
          "Cada página vira um slide.",
          "Cada página vira um slide com a mesma aparência, e o texto fica editável por cima."),
@@ -73,7 +73,8 @@ TOOLS: list[Tool] = [
          "Gera um PDF com um slide por página, pronto para enviar ou imprimir."),
     Tool(Format.PPTX, Format.DOCX, "PowerPoint para Word",
          "Slides viram páginas ou texto.",
-         "Escolha entre manter a aparência dos slides ou levar o conteúdo para um texto editável."),
+         "Escolha entre manter a aparência dos slides, com o texto editável por cima, ou levar "
+         "o conteúdo para um texto corrido."),
 ]
 
 GROUPS = {
@@ -362,11 +363,12 @@ class ConvertPage(QWidget):
         tb = QVBoxLayout(self.text_box)
         tb.setContentsMargins(0, 0, 0, 0)
         tb.setSpacing(8)
-        tb.addWidget(self._section("Texto nos slides"))
+        self.text_title = self._section("Texto nos slides")
+        tb.addWidget(self.text_title)
         self.editable_check = QCheckBox("Deixar o texto editável")
         self.editable_check.setToolTip(
             "Ligado: o texto vira caixas de texto que você pode editar.\n"
-            "Desligado: cada slide é só a imagem da página."
+            "Desligado: cada página é só uma imagem."
         )
         tb.addWidget(self.editable_check)
         lay.addWidget(self.text_box)
@@ -390,8 +392,12 @@ class ConvertPage(QWidget):
         if self.src is Format.DOCX:
             return ("Cada página do Word vira um slide igualzinho, com o texto editável por cima.",
                     "Os títulos viram slides e os parágrafos viram tópicos. Fácil de editar.")
-        return ("Cada slide vira uma página do Word, como imagem.",
-                "Títulos, textos, tabelas e imagens viram conteúdo editável no Word.")
+        if self.src is Format.PDF:
+            return ("Cada página fica igual à do PDF, com o texto editável em caixas por cima.",
+                    "Texto corrido, com tabelas e imagens. PDFs muito diagramados podem "
+                    "sair desalinhados.")
+        return ("Cada slide vira uma página do Word igualzinha, com o texto editável por cima.",
+                "Títulos, textos, tabelas e imagens viram texto corrido no Word.")
 
     def _set_mode(self, mode: Mode) -> None:
         self.mode = mode
@@ -402,9 +408,9 @@ class ConvertPage(QWidget):
     def _refresh_visibility(self) -> None:
         self.mode_box.setVisible(has_modes(self.src, self.dst))
         self.engine_box.setVisible(uses_engine(self.src, self.dst, self.mode))
-        self.text_box.setVisible(
-            self.dst is Format.PPTX and (self.src is Format.PDF or self.mode is Mode.VISUAL)
-        )
+        visual_layout = has_modes(self.src, self.dst) and self.mode is Mode.VISUAL
+        self.text_box.setVisible((self.src, self.dst) == (Format.PDF, Format.PPTX) or visual_layout)
+        self.text_title.setText("Texto nos slides" if self.dst is Format.PPTX else "Texto nas páginas")
 
     def _update_engine_status(self) -> None:
         engine = self.engine.value()
@@ -747,7 +753,7 @@ class SettingsPage(QScrollArea):
         self.mode.changed.connect(lambda _v: self._save())
         self.mode.setMaximumWidth(380)
         lay.addWidget(self.mode)
-        self.editable = QCheckBox("Em PDF para PowerPoint, deixar o texto editável")
+        self.editable = QCheckBox("Ao manter a aparência, deixar o texto editável")
         self.editable.setChecked(settings.editable_text)
         self.editable.toggled.connect(self._save)
         lay.addWidget(self.editable)
