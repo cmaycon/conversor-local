@@ -1,23 +1,25 @@
-"""Páginas da janela: Ferramentas, Conversão, Assistente IA e Configurações."""
+"""Páginas da janela: Ferramentas, Conversão, Assistente e Configurações."""
 
 from __future__ import annotations
 
 import os
+import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QPoint, Qt, Signal
+from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import (
-    QButtonGroup,
     QCheckBox,
-    QComboBox,
     QFileDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
+    QLabel,
     QLineEdit,
+    QMenu,
     QMessageBox,
     QPushButton,
-    QRadioButton,
     QScrollArea,
     QVBoxLayout,
     QWidget,
@@ -25,34 +27,75 @@ from PySide6.QtWidgets import (
 
 from ..core import Engine, Format, Mode, has_modes, uses_engine
 from ..core.engines import libreoffice, msoffice
-from . import theme
+from . import icons, theme
 from .settings import Settings
-from .widgets import Badge, DropZone, FileRow, ModeCard, ToolCard, label
+from .widgets import (
+    Choice,
+    FileRow,
+    Segmented,
+    SheetIcon,
+    SheetPair,
+    Summary,
+    ToolCard,
+    Tray,
+    dropped_paths,
+    label,
+    lift,
+)
 from .worker import ConversionWorker, Job
 
-TOOLS: list[tuple[Format, Format, str, str]] = [
-    (Format.PDF, Format.DOCX, "PDF para Word",
-     "Transforme PDFs em documentos editáveis, com tabelas e imagens."),
-    (Format.PDF, Format.PPTX, "PDF para PowerPoint",
-     "Cada página vira um slide, com o texto editável por cima."),
-    (Format.DOCX, Format.PDF, "Word para PDF",
-     "Gere PDFs fiéis ao documento original."),
-    (Format.PPTX, Format.PDF, "PowerPoint para PDF",
-     "Cada slide vira uma página do PDF."),
-    (Format.DOCX, Format.PPTX, "Word para PowerPoint",
-     "Modo visual (página = slide) ou estrutural (títulos = slides)."),
-    (Format.PPTX, Format.DOCX, "PowerPoint para Word",
-     "Modo visual (slide = página) ou estrutural (texto editável)."),
+
+@dataclass(frozen=True)
+class Tool:
+    src: Format
+    dst: Format
+    title: str
+    card_text: str
+    description: str
+
+
+TOOLS: list[Tool] = [
+    Tool(Format.PDF, Format.DOCX, "PDF para Word",
+         "Texto, tabelas e imagens editáveis.",
+         "Transforma o PDF num documento editável, mantendo tabelas e imagens. Funciona melhor "
+         "com PDFs gerados no computador; os escaneados ainda não ficam editáveis."),
+    Tool(Format.PDF, Format.PPTX, "PDF para PowerPoint",
+         "Cada página vira um slide.",
+         "Cada página vira um slide com a mesma aparência, e o texto fica editável por cima."),
+    Tool(Format.DOCX, Format.PDF, "Word para PDF",
+         "Pronto para enviar ou imprimir.",
+         "Gera um PDF fiel ao documento, pronto para enviar ou imprimir."),
+    Tool(Format.DOCX, Format.PPTX, "Word para PowerPoint",
+         "Páginas ou títulos viram slides.",
+         "Escolha entre manter a aparência das páginas ou montar slides a partir dos títulos."),
+    Tool(Format.PPTX, Format.PDF, "PowerPoint para PDF",
+         "Cada slide vira uma página.",
+         "Gera um PDF com um slide por página, pronto para enviar ou imprimir."),
+    Tool(Format.PPTX, Format.DOCX, "PowerPoint para Word",
+         "Slides viram páginas ou texto.",
+         "Escolha entre manter a aparência dos slides ou levar o conteúdo para um texto editável."),
 ]
 
+GROUPS = {
+    Format.PDF: "Tenho um PDF",
+    Format.DOCX: "Tenho um documento Word",
+    Format.PPTX: "Tenho uma apresentação",
+}
 
-def _page() -> tuple[QWidget, QVBoxLayout]:
-    page = QWidget()
-    page.setObjectName("Page")
-    layout = QVBoxLayout(page)
-    layout.setContentsMargins(36, 28, 36, 28)
-    layout.setSpacing(16)
-    return page, layout
+
+def tool_for(src: Format, dst: Format) -> Tool:
+    return next(t for t in TOOLS if (t.src, t.dst) == (src, dst))
+
+
+def open_path(path: Path) -> None:
+    os.startfile(str(path))  # noqa: S606 - abre com o programa padrão do Windows
+
+
+def show_in_folder(path: Path) -> None:
+    if path.is_dir():
+        os.startfile(str(path))  # noqa: S606
+    else:
+        subprocess.Popen(["explorer", "/select,", str(path)])
 
 
 def _scroll(inner: QWidget) -> QScrollArea:
@@ -63,43 +106,106 @@ def _scroll(inner: QWidget) -> QScrollArea:
     return area
 
 
-def open_path(path: Path) -> None:
-    os.startfile(str(path))  # noqa: S606 - abre com o programa padrão do Windows
-
-
-def show_in_folder(path: Path) -> None:
-    import subprocess
-
-    subprocess.Popen(["explorer", "/select,", str(path)])
+def _header(title: str, lead: str) -> QVBoxLayout:
+    box = QVBoxLayout()
+    box.setSpacing(4)
+    box.addWidget(label(title, "H1"))
+    box.addWidget(label(lead, "Lead", wrap=True))
+    return box
 
 
 # --------------------------------------------------------------------------- #
 # Ferramentas
 # --------------------------------------------------------------------------- #
-class ToolsPage(QScrollArea):
-    tool_selected = Signal(object, object)  # origem, destino
+class ToolsPage(QWidget):
+    tool_selected = Signal(object, object)          # origem, destino
+    files_dropped = Signal(object, object, list)    # origem, destino, arquivos
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self.setWidgetResizable(True)
-        self.setFrameShape(QFrame.NoFrame)
-        page, layout = _page()
-        layout.addWidget(label("O que você quer converter?", "PageTitle"))
-        layout.addWidget(label(
-            "Tudo roda no seu computador — nenhum arquivo é enviado para a internet.",
-            "PageSubtitle",
+        self.setObjectName("Desk")
+        self.setAcceptDrops(True)
+
+        inner = QWidget()
+        inner.setObjectName("Desk")
+        root = QVBoxLayout(inner)
+        root.setContentsMargins(40, 36, 40, 32)
+        root.setSpacing(28)
+        root.addLayout(_header(
+            "Converter documentos",
+            "Escolha o que você tem e no que quer transformar. "
+            "Se preferir, arraste o arquivo direto para esta janela.",
         ))
-        layout.addSpacing(8)
 
         grid = QGridLayout()
-        grid.setSpacing(16)
-        for i, (src, dst, title, text) in enumerate(TOOLS):
-            card = ToolCard(src, dst, title, text)
-            card.clicked.connect(lambda s=src, d=dst: self.tool_selected.emit(s, d))
-            grid.addWidget(card, i // 3, i % 3)
-        layout.addLayout(grid)
-        layout.addStretch()
-        self.setWidget(page)
+        grid.setHorizontalSpacing(20)
+        grid.setVerticalSpacing(14)
+        for col, (fmt, heading) in enumerate(GROUPS.items()):
+            grid.addWidget(label(heading, "H2"), 0, col)
+            for row, tool in enumerate(t for t in TOOLS if t.src is fmt):
+                card = ToolCard(tool.src, tool.dst, tool.title, tool.card_text)
+                card.clicked.connect(lambda t=tool: self.tool_selected.emit(t.src, t.dst))
+                grid.addWidget(card, row + 1, col)
+            grid.setColumnStretch(col, 1)
+        root.addLayout(grid)
+        root.addStretch()
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(_scroll(inner))
+
+        # Aviso visual enquanto um arquivo é arrastado sobre a janela
+        self.overlay = QFrame(self)
+        self.overlay.setObjectName("DropOverlay")
+        ov = QVBoxLayout(self.overlay)
+        ov.setAlignment(Qt.AlignCenter)
+        icon = QLabel()
+        icon.setPixmap(icons.pixmap("upload", theme.ACCENT, 40))
+        ov.addWidget(icon, 0, Qt.AlignHCenter)
+        ov.addWidget(label("Solte para escolher a conversão", "DropOverlayText"), 0, Qt.AlignHCenter)
+        self.overlay.hide()
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self.overlay.setGeometry(self.rect().adjusted(16, 16, -16, -16))
+
+    def _supported(self, event) -> list[Path]:
+        return dropped_paths(event, {f.extension for f in Format})
+
+    def dragEnterEvent(self, event) -> None:
+        if self._supported(event):
+            event.acceptProposedAction()
+            self.overlay.show()
+            self.overlay.raise_()
+        else:
+            event.ignore()
+
+    def dragLeaveEvent(self, _event) -> None:
+        self.overlay.hide()
+
+    def dropEvent(self, event) -> None:
+        self.overlay.hide()
+        paths = self._supported(event)
+        if not paths:
+            return
+        event.acceptProposedAction()
+        # Se vierem formatos misturados, usa o mais frequente
+        by_format: dict[Format, list[Path]] = {}
+        for path in paths:
+            by_format.setdefault(Format.from_path(path), []).append(path)
+        src = max(by_format, key=lambda f: len(by_format[f]))
+        files = by_format[src]
+
+        menu = QMenu(self)
+        title = menu.addAction(
+            f"{len(files)} arquivo{'s' if len(files) > 1 else ''} {src.label}: converter para"
+        )
+        title.setEnabled(False)
+        menu.addSeparator()
+        for tool in (t for t in TOOLS if t.src is src):
+            action = menu.addAction(icons.icon("arrow", theme.ACCENT, 16), tool.dst.label)
+            action.triggered.connect(lambda _=False, t=tool: self.files_dropped.emit(t.src, t.dst, files))
+        menu.exec(QCursor.pos() + QPoint(4, 4))
 
 
 # --------------------------------------------------------------------------- #
@@ -111,254 +217,264 @@ class ConvertPage(QWidget):
 
     def __init__(self, settings: Settings, parent=None) -> None:
         super().__init__(parent)
-        self.setObjectName("Page")
+        self.setObjectName("Desk")
         self.settings = settings
-        self.src = Format.PDF
-        self.dst = Format.DOCX
+        self.src, self.dst = Format.PDF, Format.DOCX
+        self.mode = Mode(settings.mode)
         self.rows: list[FileRow] = []
         self.worker: ConversionWorker | None = None
         self.custom_out_dir: Path | None = None
+        self._targets: list[FileRow] = []
+        self._last_outputs: list[Path] = []
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(36, 20, 36, 24)
+        root.setContentsMargins(40, 18, 40, 24)
         root.setSpacing(14)
 
-        # Cabeçalho
-        back = QPushButton("← Ferramentas")
-        back.setObjectName("Link")
+        back = QPushButton("Ferramentas")
+        back.setObjectName("Ghost")
+        back.setIcon(icons.icon("back", theme.INK_SOFT, 16))
         back.setCursor(Qt.PointingHandCursor)
         back.clicked.connect(self._go_back)
-        header = QHBoxLayout()
-        header.addWidget(back)
-        header.addStretch()
-        root.addLayout(header)
+        root.addWidget(back, 0, Qt.AlignLeft)
 
-        title_row = QHBoxLayout()
-        title_row.setSpacing(8)
-        self.src_badge = Badge(Format.PDF)
-        self.dst_badge = Badge(Format.DOCX)
-        self.title = label("", "PageTitle")
-        title_row.addWidget(self.title)
-        title_row.addSpacing(8)
-        title_row.addWidget(self.src_badge)
-        title_row.addWidget(label("→", "Muted"))
-        title_row.addWidget(self.dst_badge)
-        title_row.addStretch()
-        root.addLayout(title_row)
+        head = QHBoxLayout()
+        head.setSpacing(18)
+        self.pair = SheetPair(Format.PDF, Format.DOCX, 72)
+        head.addWidget(self.pair)
+        title_box = QWidget()
+        title_box.setMaximumWidth(700)  # linhas curtas são mais fáceis de ler
+        titles = QVBoxLayout(title_box)
+        titles.setContentsMargins(0, 0, 0, 0)
+        titles.setSpacing(4)
+        titles.addStretch()
+        self.title = label("", "H1")
+        self.description = label("", "Lead", wrap=True)
+        titles.addWidget(self.title)
+        titles.addWidget(self.description)
+        titles.addStretch()
+        head.addWidget(title_box, 1)
+        head.addStretch()
+        root.addLayout(head)
 
         body = QHBoxLayout()
-        body.setSpacing(20)
+        body.setSpacing(24)
         root.addLayout(body, 1)
 
-        # Coluna da esquerda: arquivos
+        # ----- coluna dos arquivos
         left = QVBoxLayout()
-        left.setSpacing(12)
-        self.drop = DropZone(Format.PDF)
-        self.drop.files_added.connect(self.add_files)
-        left.addWidget(self.drop)
+        left.setSpacing(10)
+        self.tray = Tray(Format.PDF)
+        self.tray.files_added.connect(self.add_files)
+        left.addWidget(self.tray)
 
-        list_header = QHBoxLayout()
-        self.count_label = label("Nenhum arquivo", "SectionTitle")
+        list_head = QHBoxLayout()
+        self.count_label = label("", "H3")
         self.clear_btn = QPushButton("Limpar lista")
         self.clear_btn.setObjectName("Link")
+        self.clear_btn.setCursor(Qt.PointingHandCursor)
         self.clear_btn.clicked.connect(self.clear_files)
-        list_header.addWidget(self.count_label)
-        list_header.addStretch()
-        list_header.addWidget(self.clear_btn)
-        left.addLayout(list_header)
+        list_head.addWidget(self.count_label)
+        list_head.addStretch()
+        list_head.addWidget(self.clear_btn)
+        left.addLayout(list_head)
 
         self.list_widget = QWidget()
         self.list_layout = QVBoxLayout(self.list_widget)
-        self.list_layout.setContentsMargins(0, 0, 4, 0)
+        self.list_layout.setContentsMargins(0, 0, 6, 0)
         self.list_layout.setSpacing(8)
+        # O resumo fica logo abaixo do último arquivo; as linhas entram antes dele
+        self.summary = Summary()
+        self.summary.open_folder.connect(self._open_output_folder)
+        self.list_layout.addWidget(self.summary)
         self.list_layout.addStretch()
         left.addWidget(_scroll(self.list_widget), 1)
-        body.addLayout(left, 3)
+        body.addLayout(left, 1)
 
-        # Coluna da direita: opções
+        # ----- painel de opções
         panel = QFrame()
-        panel.setObjectName("Panel")
+        panel.setObjectName("Paper")
         panel.setFixedWidth(330)
-        self.options_layout = QVBoxLayout(panel)
-        self.options_layout.setContentsMargins(18, 18, 18, 18)
-        self.options_layout.setSpacing(10)
+        lift(panel, blur=20, alpha=12)
+        self.options = QVBoxLayout(panel)
+        self.options.setContentsMargins(20, 20, 20, 20)
+        self.options.setSpacing(8)
         self._build_options()
-        body.addWidget(panel, 0, Qt.AlignTop)
+        right = QVBoxLayout()
+        right.addWidget(panel)
+        right.addStretch()
+        body.addLayout(right)
 
-        # Rodapé
+        # ----- rodapé
         footer = QHBoxLayout()
         footer.addStretch()
-        self.cancel_btn = QPushButton("Cancelar")
-        self.cancel_btn.setObjectName("Danger")
-        self.cancel_btn.setVisible(False)
-        self.cancel_btn.clicked.connect(self._cancel)
+        self.stop_btn = QPushButton("Parar")
+        self.stop_btn.setObjectName("Stop")
+        self.stop_btn.setIcon(icons.icon("stop", theme.DANGER, 16))
+        self.stop_btn.setCursor(Qt.PointingHandCursor)
+        self.stop_btn.setVisible(False)
+        self.stop_btn.clicked.connect(self._cancel)
         self.convert_btn = QPushButton("Converter")
         self.convert_btn.setObjectName("Primary")
         self.convert_btn.setCursor(Qt.PointingHandCursor)
         self.convert_btn.clicked.connect(self._start)
-        footer.addWidget(self.cancel_btn)
+        footer.addWidget(self.stop_btn)
+        footer.addSpacing(8)
         footer.addWidget(self.convert_btn)
         root.addLayout(footer)
 
-    # ---------------- opções ----------------
-    def _build_options(self) -> None:
-        lay = self.options_layout
-        lay.addWidget(label("Opções", "SectionTitle"))
+    # ------------------------------------------------------------- opções
+    def _section(self, text: str) -> QLabel:
+        lbl = label(text, "FieldLabel")
+        lbl.setContentsMargins(0, 8, 0, 0)
+        return lbl
 
-        # Modo (Word <-> PowerPoint)
+    def _build_options(self) -> None:
+        lay = self.options
+        lay.addWidget(label("Opções", "H2"))
+
         self.mode_box = QWidget()
         mode_lay = QVBoxLayout(self.mode_box)
         mode_lay.setContentsMargins(0, 0, 0, 0)
         mode_lay.setSpacing(8)
-        mode_lay.addWidget(label("Modo de conversão", "Muted"))
-        self.visual_card = ModeCard("Visual", "")
-        self.structural_card = ModeCard("Estrutural", "")
-        self.visual_card.clicked.connect(lambda: self._set_mode(Mode.VISUAL))
-        self.structural_card.clicked.connect(lambda: self._set_mode(Mode.STRUCTURAL))
-        mode_lay.addWidget(self.visual_card)
-        mode_lay.addWidget(self.structural_card)
+        mode_lay.addWidget(self._section("Como converter"))
+        self.visual_choice = Choice("Manter a aparência")
+        self.structural_choice = Choice("Conteúdo editável")
+        self.visual_choice.clicked.connect(lambda: self._set_mode(Mode.VISUAL))
+        self.structural_choice.clicked.connect(lambda: self._set_mode(Mode.STRUCTURAL))
+        mode_lay.addWidget(self.visual_choice)
+        mode_lay.addWidget(self.structural_choice)
         lay.addWidget(self.mode_box)
-        self.mode = Mode(self.settings.mode)
 
-        # Motor
         self.engine_box = QWidget()
-        eng_lay = QVBoxLayout(self.engine_box)
-        eng_lay.setContentsMargins(0, 6, 0, 0)
-        eng_lay.setSpacing(6)
-        eng_lay.addWidget(label("Motor para gerar o PDF", "Muted"))
-        self.engine_combo = QComboBox()
-        for engine in Engine:
-            self.engine_combo.addItem(engine.label, engine.value)
-        self.engine_combo.currentIndexChanged.connect(self._update_engine_status)
-        eng_lay.addWidget(self.engine_combo)
-        self.engine_status = label("", "Muted", wrap=True)
-        eng_lay.addWidget(self.engine_status)
+        eng = QVBoxLayout(self.engine_box)
+        eng.setContentsMargins(0, 0, 0, 0)
+        eng.setSpacing(8)
+        eng.addWidget(self._section("Gerar o PDF com"))
+        self.engine = Segmented([(Engine.LIBREOFFICE, "LibreOffice"), (Engine.MSOFFICE, "Microsoft Office")])
+        self.engine.changed.connect(lambda _v: self._update_engine_status())
+        eng.addWidget(self.engine)
+        self.engine_status = label("", "Faint", wrap=True)
+        eng.addWidget(self.engine_status)
         lay.addWidget(self.engine_box)
 
-        # PDF -> PowerPoint
-        self.editable_check = QCheckBox("Texto editável sobre a página")
+        self.text_box = QWidget()
+        tb = QVBoxLayout(self.text_box)
+        tb.setContentsMargins(0, 0, 0, 0)
+        tb.setSpacing(8)
+        tb.addWidget(self._section("Texto nos slides"))
+        self.editable_check = QCheckBox("Deixar o texto editável")
         self.editable_check.setToolTip(
-            "Ligado: o texto do PDF vira caixas de texto editáveis.\n"
-            "Desligado: cada slide é apenas a imagem da página."
+            "Ligado: o texto vira caixas de texto que você pode editar.\n"
+            "Desligado: cada slide é só a imagem da página."
         )
-        lay.addWidget(self.editable_check)
+        tb.addWidget(self.editable_check)
+        lay.addWidget(self.text_box)
 
-        # Saída
-        lay.addSpacing(6)
-        lay.addWidget(label("Salvar em", "Muted"))
-        self.out_same = QRadioButton("Mesma pasta do arquivo original")
-        self.out_custom = QRadioButton("Outra pasta…")
-        group = QButtonGroup(self)
-        group.addButton(self.out_same)
-        group.addButton(self.out_custom)
-        self.out_custom.toggled.connect(self._on_out_custom)
-        self.out_label = label("", "Muted", wrap=True)
-        self.out_change = QPushButton("Trocar…")
-        self.out_change.setObjectName("Link")
-        self.out_change.clicked.connect(self._choose_out_dir)
+        lay.addWidget(self._section("Salvar em"))
+        self.out_choice = Segmented([("same", "Junto do original"), ("custom", "Outra pasta")])
+        self.out_choice.changed.connect(self._on_out_choice)
+        lay.addWidget(self.out_choice)
         out_row = QHBoxLayout()
+        out_row.setSpacing(6)
+        self.out_label = label("", "Faint")
+        self.out_change = QPushButton("Trocar")
+        self.out_change.setObjectName("Link")
+        self.out_change.setCursor(Qt.PointingHandCursor)
+        self.out_change.clicked.connect(self._choose_out_dir)
         out_row.addWidget(self.out_label, 1)
-        out_row.addWidget(self.out_change, 0, Qt.AlignTop)
-        lay.addWidget(self.out_same)
-        lay.addWidget(self.out_custom)
+        out_row.addWidget(self.out_change)
         lay.addLayout(out_row)
 
     def _mode_texts(self) -> tuple[str, str]:
         if self.src is Format.DOCX:
-            return (
-                "Cada página do Word vira um slide. Mantém a aparência; texto editável por cima.",
-                "Títulos viram slides e parágrafos viram tópicos. Fica fácil de editar.",
-            )
-        return (
-            "Cada slide vira uma página do Word, como imagem. Mantém a aparência.",
-            "Títulos, textos, tabelas e imagens viram conteúdo editável no Word.",
-        )
+            return ("Cada página do Word vira um slide igualzinho, com o texto editável por cima.",
+                    "Os títulos viram slides e os parágrafos viram tópicos. Fácil de editar.")
+        return ("Cada slide vira uma página do Word, como imagem.",
+                "Títulos, textos, tabelas e imagens viram conteúdo editável no Word.")
 
     def _set_mode(self, mode: Mode) -> None:
         self.mode = mode
-        self.visual_card.set_selected(mode is Mode.VISUAL)
-        self.structural_card.set_selected(mode is Mode.STRUCTURAL)
+        self.visual_choice.set_selected(mode is Mode.VISUAL)
+        self.structural_choice.set_selected(mode is Mode.STRUCTURAL)
         self._refresh_visibility()
 
     def _refresh_visibility(self) -> None:
         self.mode_box.setVisible(has_modes(self.src, self.dst))
         self.engine_box.setVisible(uses_engine(self.src, self.dst, self.mode))
-        pdf_to_slides = self.dst is Format.PPTX and (
-            self.src is Format.PDF or self.mode is Mode.VISUAL
+        self.text_box.setVisible(
+            self.dst is Format.PPTX and (self.src is Format.PDF or self.mode is Mode.VISUAL)
         )
-        self.editable_check.setVisible(pdf_to_slides)
 
     def _update_engine_status(self) -> None:
-        engine = Engine(self.engine_combo.currentData())
+        engine = self.engine.value()
         if engine is Engine.LIBREOFFICE:
             ok = libreoffice.is_available(self.settings.libreoffice_path)
-            text = "LibreOffice encontrado." if ok else (
-                "LibreOffice não encontrado. Veja em Configurações ou use o Microsoft Office."
-            )
+            text = "Pronto para usar." if ok else "Não encontrado. Veja em Configurações."
         else:
             ok = msoffice.is_available(self.src if self.src is not Format.PDF else None)
-            text = "Microsoft Office encontrado." if ok else "Microsoft Office não está instalado."
-        color = theme.SUCCESS if ok else theme.DANGER
-        self.engine_status.setText(("● " if ok else "▲ ") + text)
-        self.engine_status.setStyleSheet(f"color: {color};")
+            text = "Usa o Word e o PowerPoint desta máquina." if ok else "Não está instalado nesta máquina."
+        self.engine_status.setText(text)
+        self.engine_status.setStyleSheet(f"color: {theme.INK_SOFT if ok else theme.DANGER};")
 
     def _show_out_dir(self) -> None:
-        if self.out_custom.isChecked() and self.custom_out_dir:
+        custom = self.out_choice.value() == "custom" and self.custom_out_dir is not None
+        if custom:
             full = str(self.custom_out_dir)
-            metrics = self.out_label.fontMetrics()
-            self.out_label.setText(metrics.elidedText(full, Qt.ElideMiddle, 220))
+            self.out_label.setText(self.out_label.fontMetrics().elidedText(full, Qt.ElideMiddle, 230))
             self.out_label.setToolTip(full)
         else:
-            self.out_label.setText("")
+            self.out_label.setText("Na mesma pasta de cada arquivo.")
             self.out_label.setToolTip("")
-        self.out_change.setVisible(self.out_custom.isChecked())
+        self.out_change.setVisible(custom)
 
     def _choose_out_dir(self) -> bool:
-        folder = QFileDialog.getExistingDirectory(self, "Escolher pasta de saída")
+        folder = QFileDialog.getExistingDirectory(self, "Escolher onde salvar")
         if folder:
             self.custom_out_dir = Path(folder)
-            self._show_out_dir()
+        self._show_out_dir()
         return bool(folder)
 
-    def _on_out_custom(self, checked: bool) -> None:
-        if checked and self.custom_out_dir is None and not self._choose_out_dir():
-            self.out_same.setChecked(True)
-            return
+    def _on_out_choice(self, value: str) -> None:
+        if value == "custom" and self.custom_out_dir is None and not self._choose_out_dir():
+            self.out_choice.set_value("same")
         self._show_out_dir()
 
-    # ---------------- configuração da ferramenta ----------------
+    # ------------------------------------------------------------- ferramenta
     def configure(self, src: Format, dst: Format) -> None:
         if self.is_busy():
             return
         if (src, dst) != (self.src, self.dst):
             self.clear_files()
         self.src, self.dst = src, dst
-        title = next(t for s, d, t, _ in TOOLS if (s, d) == (src, dst))
-        self.title.setText(title)
-        for badge, fmt in ((self.src_badge, src), (self.dst_badge, dst)):
-            badge.setText(fmt.value.upper())
-            badge.setStyleSheet(theme.badge_style(fmt))
-        self.drop.set_format(src)
+        tool = tool_for(src, dst)
+        self.title.setText(tool.title)
+        self.description.setText(tool.description)
+        self.pair.set_formats(src, dst)
+        self.tray.set_format(src)
 
         visual, structural = self._mode_texts()
-        self.visual_card.set_text(visual)
-        self.structural_card.set_text(structural)
+        self.visual_choice.set_text(visual)
+        self.structural_choice.set_text(structural)
 
         s = self.settings
-        self.engine_combo.setCurrentIndex(self.engine_combo.findData(s.engine))
+        self.engine.set_value(Engine(s.engine))
         self.editable_check.setChecked(s.editable_text)
         if s.output_dir:
             self.custom_out_dir = Path(s.output_dir)
-            self.out_custom.setChecked(True)
+            self.out_choice.set_value("custom")
         else:
-            self.out_same.setChecked(True)
+            self.out_choice.set_value("same")
         self._show_out_dir()
         self._set_mode(Mode(s.mode))
         self._update_engine_status()
+        self.summary.setVisible(False)
         self._update_buttons()
 
-    # ---------------- lista de arquivos ----------------
+    # ------------------------------------------------------------- arquivos
     def add_files(self, paths: list[Path]) -> None:
+        if self.is_busy():
+            return
         existing = {row.path.resolve() for row in self.rows}
         for path in paths:
             if path.resolve() in existing or path.suffix.lower() != self.src.extension:
@@ -367,9 +483,10 @@ class ConvertPage(QWidget):
             row.remove_requested.connect(self._remove_row)
             row.open_requested.connect(lambda r: open_path(r.output))
             row.folder_requested.connect(lambda r: show_in_folder(r.output))
-            self.list_layout.insertWidget(self.list_layout.count() - 1, row)
+            self.list_layout.insertWidget(self.list_layout.indexOf(self.summary), row)
             self.rows.append(row)
             existing.add(path.resolve())
+        self.summary.setVisible(False)
         self._update_buttons()
 
     def _remove_row(self, row: FileRow) -> None:
@@ -385,127 +502,195 @@ class ConvertPage(QWidget):
         for row in self.rows:
             row.deleteLater()
         self.rows.clear()
+        self.summary.setVisible(False)
         self._update_buttons()
 
     def _update_buttons(self) -> None:
         n = len(self.rows)
-        self.count_label.setText(
-            "Nenhum arquivo" if n == 0 else f"{n} arquivo" + ("s" if n > 1 else "")
-        )
         busy = self.is_busy()
+        self.count_label.setText("" if n == 0 else f"{n} arquivo" + ("s" if n > 1 else ""))
+        self.clear_btn.setVisible(n > 0)
+        self.clear_btn.setEnabled(not busy)
+        self.tray.set_compact(n > 0)
+        self.tray.setEnabled(not busy)
         pending = [r for r in self.rows if not r.finished]
         self.convert_btn.setEnabled(bool(pending) and not busy)
-        self.convert_btn.setText(
-            "Converter" if len(pending) <= 1 else f"Converter {len(pending)} arquivos"
-        )
-        self.clear_btn.setEnabled(n > 0 and not busy)
-        self.drop.setEnabled(not busy)
+        if busy:
+            self.convert_btn.setText("Convertendo…")
+        elif len(pending) > 1:
+            self.convert_btn.setText(f"Converter {len(pending)} arquivos")
+        else:
+            self.convert_btn.setText("Converter")
 
-    # ---------------- conversão ----------------
+    # ------------------------------------------------------------- conversão
     def is_busy(self) -> bool:
         return self.worker is not None and self.worker.isRunning()
 
     def _current_options(self):
         options = self.settings.to_options()
-        options.engine = Engine(self.engine_combo.currentData())
+        options.engine = self.engine.value()
         options.mode = self.mode
         options.editable_text = self.editable_check.isChecked()
         return options
 
+    def _engine_ready(self, options) -> bool:
+        if not uses_engine(self.src, self.dst, self.mode):
+            return True
+        if options.engine is Engine.LIBREOFFICE and not libreoffice.is_available(options.libreoffice_path):
+            QMessageBox.warning(
+                self, "LibreOffice não encontrado",
+                "Para gerar o PDF com o LibreOffice, rode scripts\\setup_libreoffice.ps1 ou "
+                "informe o caminho do soffice.exe em Configurações.\n\n"
+                "Se o Microsoft Office estiver instalado, você também pode escolhê-lo nas opções.",
+            )
+            return False
+        if options.engine is Engine.MSOFFICE and not msoffice.is_available(self.src):
+            QMessageBox.warning(self, "Microsoft Office não encontrado",
+                                "O Microsoft Office não está instalado nesta máquina. "
+                                "Escolha o LibreOffice nas opções.")
+            return False
+        return True
+
     def _start(self) -> None:
         targets = [r for r in self.rows if not r.finished]
-        if not targets:
-            return
         options = self._current_options()
-        if uses_engine(self.src, self.dst, self.mode):
-            if options.engine is Engine.LIBREOFFICE and not libreoffice.is_available(options.libreoffice_path):
-                QMessageBox.warning(
-                    self, "LibreOffice não encontrado",
-                    "Para usar o LibreOffice, coloque o LibreOffice Portable na pasta "
-                    "'vendor' do programa ou informe o caminho em Configurações.\n\n"
-                    "Você também pode escolher o motor Microsoft Office, se ele estiver instalado.",
-                )
-                return
-            if options.engine is Engine.MSOFFICE and not msoffice.is_available(self.src):
-                QMessageBox.warning(self, "Microsoft Office não encontrado",
-                                    "O Microsoft Office não está instalado nesta máquina.")
-                return
+        if not targets or not self._engine_ready(options):
+            return
 
-        out_dir = self.custom_out_dir if self.out_custom.isChecked() else None
+        out_dir = self.custom_out_dir if self.out_choice.value() == "custom" else None
         self._targets = targets
         for row in targets:
             row.set_waiting()
         # Abrir o processo de conversão leva alguns segundos (carregar bibliotecas)
         targets[0].set_progress(None, "Preparando…")
+        self.summary.setVisible(False)
 
         self.worker = ConversionWorker(Job([r.path for r in targets], self.dst, options, out_dir), self)
+        self.worker.started_file.connect(lambda i: self._targets[i].set_progress(None, "Começando…"))
         self.worker.progress.connect(lambda i, f, m: self._targets[i].set_progress(f, m))
-        self.worker.started_file.connect(lambda i: self._targets[i].set_progress(None, "Iniciando…"))
         self.worker.file_done.connect(lambda i, out, w: self._targets[i].set_done(Path(out), w))
         self.worker.file_failed.connect(lambda i, msg: self._targets[i].set_error(msg))
         self.worker.batch_finished.connect(self._finished)
         self.worker.start()
 
-        self.cancel_btn.setVisible(True)
+        self.stop_btn.setVisible(True)
         self._update_buttons()
         self.busy_changed.emit(True)
 
     def _cancel(self) -> None:
         if self.worker is not None:
-            self.cancel_btn.setEnabled(False)
-            self.cancel_btn.setText("Cancelando…")
+            self.stop_btn.setEnabled(False)
+            self.stop_btn.setText("Parando…")
             self.worker.cancel()
 
     def _finished(self, cancelled: bool) -> None:
         if cancelled:
             for row in self._targets:
-                if not row.finished and row.status.text() != "Falhou":
+                if not row.finished and not row.failed:
                     row.set_cancelled()
         self.worker.wait()
         self.worker = None
-        self.cancel_btn.setVisible(False)
-        self.cancel_btn.setEnabled(True)
-        self.cancel_btn.setText("Cancelar")
+        done = [r for r in self._targets if r.finished]
+        failed = [r for r in self._targets if r.failed]
+        self._last_outputs = [r.output for r in done]
+        self.summary.show_result(len(done), len(failed), cancelled)
+        self.stop_btn.setVisible(False)
+        self.stop_btn.setEnabled(True)
+        self.stop_btn.setText("Parar")
         self._update_buttons()
         self.busy_changed.emit(False)
+
+    def _open_output_folder(self) -> None:
+        if not self._last_outputs:
+            return
+        folders = {p.parent for p in self._last_outputs}
+        if len(folders) == 1:
+            show_in_folder(self._last_outputs[0] if len(self._last_outputs) == 1 else folders.pop())
+        else:
+            for folder in folders:
+                show_in_folder(folder)
 
     def _go_back(self) -> None:
         if self.is_busy():
             QMessageBox.information(self, "Conversão em andamento",
-                                    "Aguarde a conversão terminar ou clique em Cancelar.")
+                                    "Espere a conversão terminar ou clique em Parar.")
             return
         self.back_requested.emit()
 
 
 # --------------------------------------------------------------------------- #
-# Assistente IA (etapa 2)
+# Assistente (etapa 2)
 # --------------------------------------------------------------------------- #
 class AssistantPage(QWidget):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self.setObjectName("Page")
+        self.setObjectName("Desk")
         root = QVBoxLayout(self)
-        root.setContentsMargins(36, 28, 36, 28)
-        root.setSpacing(16)
-        root.addWidget(label("Assistente IA", "PageTitle"))
-        root.addWidget(label("Em breve — etapa 2 do projeto.", "PageSubtitle"))
+        root.setContentsMargins(40, 36, 40, 32)
+        root.setSpacing(20)
+        root.addLayout(_header(
+            "Assistente",
+            "Na próxima versão, você vai poder anexar um arquivo e pedir o que quiser com suas "
+            "palavras. Tudo continua no seu computador, inclusive a inteligência artificial.",
+        ))
 
-        panel = QFrame()
-        panel.setObjectName("Panel")
-        lay = QVBoxLayout(panel)
-        lay.setContentsMargins(24, 22, 24, 22)
-        lay.setSpacing(10)
-        lay.addWidget(label("Como vai funcionar", "SectionTitle"))
-        for line in (
-            "1. Você anexa o arquivo e escreve o que quer: “transforma esse PDF escaneado num Word”.",
-            "2. A IA local entende o pedido e analisa o arquivo (tem texto? é escaneado? tem tabelas?).",
-            "3. Arquivos fáceis usam as mesmas ferramentas de conversão desta aba.",
-            "4. Arquivos difíceis passam por OCR, análise de layout ou um modelo de visão.",
-            "Tudo offline: os modelos rodam no próprio computador, sem internet.",
-        ):
-            lay.addWidget(label(line, "Muted", wrap=True))
-        root.addWidget(panel)
-        root.addStretch()
+        chat = QFrame()
+        chat.setObjectName("Paper")
+        lift(chat, blur=20, alpha=12)
+        lay = QVBoxLayout(chat)
+        lay.setContentsMargins(24, 22, 24, 18)
+        lay.setSpacing(14)
+
+        def bubble(text: str, mine: bool) -> QHBoxLayout:
+            row = QHBoxLayout()
+            msg = label(text, None, wrap=True)
+            msg.setFixedWidth(360 if mine else 440)
+            bg = theme.ACCENT_TINT if mine else theme.PAPER_SOFT
+            msg.setStyleSheet(f"background: {bg}; border-radius: 12px; padding: 10px 14px;")
+            if mine:
+                row.addStretch()
+            row.addWidget(msg)
+            if not mine:
+                row.addStretch()
+            return row
+
+        attachment = QHBoxLayout()
+        attachment.addStretch()
+        attachment.addWidget(SheetIcon(Format.PDF, 34))
+        attachment.addWidget(label("contrato-escaneado.pdf", "H3"))
+        lay.addLayout(attachment)
+        lay.addLayout(bubble("Transforma esse contrato escaneado num Word que eu consiga editar.", True))
+        lay.addLayout(bubble(
+            "Esse PDF é escaneado: as páginas são imagens, sem texto. Vou ler o texto com OCR "
+            "e montar o Word mantendo as cláusulas e a tabela de honorários.", False))
+        lay.addStretch()
+
+        composer = QHBoxLayout()
+        composer.setSpacing(8)
+        attach = QPushButton()
+        attach.setObjectName("IconButton")
+        attach.setIcon(icons.icon("upload", theme.INK_FAINT, 18))
+        field = QLineEdit()
+        field.setPlaceholderText("Ex.: junte estes dois PDFs e transforme em PowerPoint")
+        send = QPushButton("Enviar")
+        send.setObjectName("Primary")
+        for w in (attach, field, send):
+            w.setEnabled(False)
+        composer.addWidget(attach)
+        composer.addWidget(field, 1)
+        composer.addWidget(send)
+        lay.addLayout(composer)
+        root.addWidget(chat, 1)
+
+        note = QHBoxLayout()
+        note.setSpacing(8)
+        lock = QLabel()
+        lock.setPixmap(icons.pixmap("lock", theme.INK_SOFT, 16))
+        note.addWidget(lock)
+        note.addWidget(label(
+            "Exemplo de como vai funcionar. Os modelos de IA rodam na própria máquina, sem internet.",
+            "Muted", wrap=True), 1)
+        root.addLayout(note)
 
 
 # --------------------------------------------------------------------------- #
@@ -519,90 +704,104 @@ class SettingsPage(QScrollArea):
         self.setWidgetResizable(True)
         self.setFrameShape(QFrame.NoFrame)
         self.settings = settings
-        page, root = _page()
-        root.addWidget(label("Configurações", "PageTitle"))
-        root.addWidget(label("Valores padrão usados em cada conversão.", "PageSubtitle"))
 
-        # Motor
-        engine_panel, lay = self._panel("Motor para gerar PDF")
-        lay.addWidget(label(
-            "Usado em Word → PDF, PowerPoint → PDF e no modo Visual entre Word e PowerPoint.",
-            "Muted", wrap=True,
+        page = QWidget()
+        page.setObjectName("Desk")
+        root = QVBoxLayout(page)
+        root.setContentsMargins(40, 36, 40, 32)
+        root.setSpacing(18)
+        root.addLayout(_header(
+            "Configurações",
+            "Valores usados ao abrir cada ferramenta. Dá para mudar em cada conversão também.",
         ))
-        self.engine_combo = QComboBox()
-        for engine in Engine:
-            self.engine_combo.addItem(engine.label, engine.value)
-        self.engine_combo.setCurrentIndex(self.engine_combo.findData(settings.engine))
-        self.engine_combo.currentIndexChanged.connect(self._save)
-        lay.addWidget(self.engine_combo)
 
-        lay.addWidget(label("Caminho do LibreOffice (soffice.exe) — vazio = detectar automaticamente", "Muted", wrap=True))
+        # PDF
+        panel, lay = self._panel("Gerar PDF", "Usado em Word para PDF, PowerPoint para PDF e quando a "
+                                 "conversão entre Word e PowerPoint mantém a aparência.")
+        self.engine = Segmented([(Engine.LIBREOFFICE, "LibreOffice"), (Engine.MSOFFICE, "Microsoft Office")])
+        self.engine.set_value(Engine(settings.engine))
+        self.engine.changed.connect(lambda _v: self._save())
+        self.engine.setMaximumWidth(380)
+        lay.addWidget(self.engine)
+        self.lo_status = self._status_row()
+        self.office_status = self._status_row()
+        lay.addLayout(self.lo_status[0])
+        lay.addLayout(self.office_status[0])
+        lay.addWidget(label("Local do LibreOffice (soffice.exe)", "FieldLabel"))
         path_row = QHBoxLayout()
         self.lo_path = QLineEdit(settings.libreoffice_path)
-        self.lo_path.setPlaceholderText("Detectar automaticamente")
+        self.lo_path.setPlaceholderText("Procurar automaticamente")
         self.lo_path.editingFinished.connect(self._save)
-        browse = QPushButton("Procurar…")
+        browse = QPushButton("Procurar")
+        browse.setCursor(Qt.PointingHandCursor)
         browse.clicked.connect(self._browse_lo)
         path_row.addWidget(self.lo_path, 1)
         path_row.addWidget(browse)
         lay.addLayout(path_row)
-        self.lo_status = label("", None, wrap=True)
-        self.office_status = label("", None, wrap=True)
-        lay.addWidget(self.lo_status)
-        lay.addWidget(self.office_status)
-        root.addWidget(engine_panel)
+        root.addWidget(panel)
 
         # Word <-> PowerPoint
-        mode_panel, lay = self._panel("Word ↔ PowerPoint")
-        self.mode_combo = QComboBox()
-        self.mode_combo.addItem("Visual — mantém a aparência", Mode.VISUAL.value)
-        self.mode_combo.addItem("Estrutural — conteúdo editável", Mode.STRUCTURAL.value)
-        self.mode_combo.setCurrentIndex(self.mode_combo.findData(settings.mode))
-        self.mode_combo.currentIndexChanged.connect(self._save)
-        lay.addWidget(label("Modo padrão (pode ser trocado em cada conversão)", "Muted"))
-        lay.addWidget(self.mode_combo)
-        self.editable = QCheckBox("PDF → PowerPoint: texto editável sobre a página")
+        panel, lay = self._panel("Entre Word e PowerPoint", "Como converter quando não há uma escolha na hora.")
+        self.mode = Segmented([(Mode.VISUAL, "Manter a aparência"), (Mode.STRUCTURAL, "Conteúdo editável")])
+        self.mode.set_value(Mode(settings.mode))
+        self.mode.changed.connect(lambda _v: self._save())
+        self.mode.setMaximumWidth(380)
+        lay.addWidget(self.mode)
+        self.editable = QCheckBox("Em PDF para PowerPoint, deixar o texto editável")
         self.editable.setChecked(settings.editable_text)
         self.editable.toggled.connect(self._save)
         lay.addWidget(self.editable)
-        root.addWidget(mode_panel)
+        root.addWidget(panel)
 
-        # Qualidade e saída
-        out_panel, lay = self._panel("Imagens e saída")
-        lay.addWidget(label("Qualidade das imagens geradas (fundos de slide, páginas)", "Muted"))
-        self.dpi_combo = QComboBox()
-        for dpi, text in ((100, "Menor arquivo (100 dpi)"), (150, "Equilibrada (150 dpi)"),
-                          (220, "Alta qualidade (220 dpi)")):
-            self.dpi_combo.addItem(text, dpi)
-        index = self.dpi_combo.findData(settings.image_dpi)
-        self.dpi_combo.setCurrentIndex(index if index >= 0 else 1)
-        self.dpi_combo.currentIndexChanged.connect(self._save)
-        lay.addWidget(self.dpi_combo)
-
-        lay.addWidget(label("Pasta de saída padrão — vazio = mesma pasta do arquivo original", "Muted", wrap=True))
+        # Imagens e saída
+        panel, lay = self._panel("Imagens e pasta de saída", "Qualidade das imagens de páginas e "
+                                 "fundos de slide. Mais qualidade gera arquivos maiores.")
+        self.dpi = Segmented([(100, "Leve"), (150, "Equilibrada"), (220, "Alta")])
+        self.dpi.set_value(settings.image_dpi if settings.image_dpi in (100, 150, 220) else 150)
+        self.dpi.changed.connect(lambda _v: self._save())
+        self.dpi.setMaximumWidth(380)
+        lay.addWidget(self.dpi)
+        lay.addWidget(label("Pasta de saída", "FieldLabel"))
         out_row = QHBoxLayout()
         self.out_dir = QLineEdit(settings.output_dir)
-        self.out_dir.setPlaceholderText("Mesma pasta do arquivo original")
+        self.out_dir.setPlaceholderText("Na mesma pasta de cada arquivo")
         self.out_dir.editingFinished.connect(self._save)
-        out_browse = QPushButton("Procurar…")
+        out_browse = QPushButton("Escolher")
+        out_browse.setCursor(Qt.PointingHandCursor)
         out_browse.clicked.connect(self._browse_out)
         out_row.addWidget(self.out_dir, 1)
         out_row.addWidget(out_browse)
         lay.addLayout(out_row)
-        root.addWidget(out_panel)
+        root.addWidget(panel)
 
         root.addStretch()
         self.setWidget(page)
         self.refresh_status()
 
-    def _panel(self, title: str) -> tuple[QFrame, QVBoxLayout]:
+    def _panel(self, title: str, text: str) -> tuple[QFrame, QVBoxLayout]:
         panel = QFrame()
-        panel.setObjectName("Panel")
+        panel.setObjectName("Paper")
+        panel.setMaximumWidth(760)
         lay = QVBoxLayout(panel)
-        lay.setContentsMargins(20, 18, 20, 18)
-        lay.setSpacing(8)
-        lay.addWidget(label(title, "SectionTitle"))
+        lay.setContentsMargins(22, 20, 22, 20)
+        lay.setSpacing(10)
+        lay.addWidget(label(title, "H2"))
+        lay.addWidget(label(text, "Muted", wrap=True))
+        lay.addSpacing(2)
         return panel, lay
+
+    def _status_row(self) -> tuple[QHBoxLayout, QLabel, QLabel]:
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        icon, text = QLabel(), label("", "Muted", wrap=True)
+        row.addWidget(icon)
+        row.addWidget(text, 1)
+        return row, icon, text
+
+    def _set_status(self, status, ok: bool, text: str) -> None:
+        _row, icon, lbl = status
+        icon.setPixmap(icons.pixmap("check" if ok else "alert", theme.ACCENT if ok else theme.WARNING, 16))
+        lbl.setText(text)
 
     def _browse_lo(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Localizar soffice.exe", "", "soffice.exe (soffice.exe)")
@@ -611,7 +810,7 @@ class SettingsPage(QScrollArea):
             self._save()
 
     def _browse_out(self) -> None:
-        folder = QFileDialog.getExistingDirectory(self, "Pasta de saída padrão")
+        folder = QFileDialog.getExistingDirectory(self, "Pasta de saída")
         if folder:
             self.out_dir.setText(folder)
             self._save()
@@ -619,25 +818,23 @@ class SettingsPage(QScrollArea):
     def refresh_status(self) -> None:
         found = libreoffice.find_soffice(self.lo_path.text().strip())
         if found:
-            self.lo_status.setText(f"● LibreOffice: {found}")
-            self.lo_status.setStyleSheet(f"color: {theme.SUCCESS};")
+            self._set_status(self.lo_status, True, f"LibreOffice encontrado em {found.parent.parent}")
         else:
-            self.lo_status.setText("▲ LibreOffice não encontrado (coloque o LibreOffice Portable em 'vendor').")
-            self.lo_status.setStyleSheet(f"color: {theme.DANGER};")
+            self._set_status(self.lo_status, False,
+                             "LibreOffice não encontrado. Rode scripts\\setup_libreoffice.ps1 "
+                             "para colocá-lo na pasta do programa.")
         if msoffice.is_available():
-            self.office_status.setText("● Microsoft Office instalado (Word e PowerPoint).")
-            self.office_status.setStyleSheet(f"color: {theme.SUCCESS};")
+            self._set_status(self.office_status, True, "Microsoft Office instalado nesta máquina.")
         else:
-            self.office_status.setText("○ Microsoft Office não encontrado.")
-            self.office_status.setStyleSheet(f"color: {theme.MUTED};")
+            self._set_status(self.office_status, False, "Microsoft Office não está instalado nesta máquina.")
 
     def _save(self) -> None:
         s = self.settings
-        s.engine = self.engine_combo.currentData()
+        s.engine = self.engine.value().value
         s.libreoffice_path = self.lo_path.text().strip()
-        s.mode = self.mode_combo.currentData()
+        s.mode = self.mode.value().value
         s.editable_text = self.editable.isChecked()
-        s.image_dpi = int(self.dpi_combo.currentData())
+        s.image_dpi = int(self.dpi.value())
         s.output_dir = self.out_dir.text().strip()
         s.save()
         self.refresh_status()

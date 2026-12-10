@@ -12,9 +12,16 @@ máquina e funciona sem internet.
 
 ## Como usar
 
-Dê dois cliques em **`iniciar.bat`**. Na primeira vez ele cria o ambiente Python
-e instala as dependências. Depois é só escolher a ferramenta, arrastar os
-arquivos e clicar em **Converter**.
+1. Na primeira vez, coloque o LibreOffice dentro da pasta do programa:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\setup_libreoffice.ps1
+   ```
+
+2. Dê dois cliques em **`iniciar.bat`**. Na primeira vez ele cria o ambiente
+   Python e instala as dependências.
+3. Escolha a ferramenta (ou arraste o arquivo direto para a janela), adicione os
+   arquivos e clique em **Converter**.
 
 Requisitos: Windows 10/11 e Python 3.11 ou mais novo.
 
@@ -22,19 +29,20 @@ Requisitos: Windows 10/11 e Python 3.11 ou mais novo.
 
 Word → PDF e PowerPoint → PDF precisam de um programa que "desenhe" o documento:
 
-- **LibreOffice** (padrão) — gratuito e portátil. Veja [`vendor/README.md`](vendor/README.md)
-  para colocar o LibreOffice Portable dentro da pasta do programa.
-- **Microsoft Office** — fidelidade máxima, mas só se o Word/PowerPoint estiver
-  instalado na máquina.
+- **LibreOffice** (padrão): gratuito e portátil. O script acima baixa a versão
+  oficial, confere o checksum e a assinatura e extrai em `vendor\libreoffice`,
+  com as fontes Carlito e Caladea (mesmas medidas de Calibri e Cambria).
+- **Microsoft Office**: usa o Word/PowerPoint instalados na máquina, se houver.
 
 O motor é escolhido em cada conversão e o padrão fica em **Configurações**.
 
 ### Word ↔ PowerPoint: dois modos
 
-- **Visual** — passa pelo PDF: cada página vira um slide (ou cada slide vira uma
-  página). Mantém a aparência.
-- **Estrutural** — títulos viram slides e parágrafos viram tópicos (ou o
-  contrário). Fica fácil de editar, mas o layout original não é mantido.
+- **Manter a aparência**: passa pelo PDF, então cada página vira um slide (ou
+  cada slide vira uma página).
+- **Conteúdo editável**: títulos viram slides e parágrafos viram tópicos (ou o
+  contrário). Fica fácil de editar, mas o layout original não é mantido. Rodapés
+  repetidos em todos os slides são descartados.
 
 ### Linha de comando
 
@@ -57,6 +65,9 @@ O motor é escolhido em cada conversão e o padrão fica em **Configurações**.
 Limitações conhecidas:
 
 - PDFs **escaneados** (só imagem) não ganham texto editável. Isso virá com OCR no módulo de IA.
+- PDF para Word funciona bem com documentos de texto, mas PDFs muito diagramados
+  (caixas coloridas, colunas, ícones) saem com sobreposições. Esses casos também
+  são alvo do módulo de IA.
 - No modo Estrutural, **gráficos** do PowerPoint não são convertidos (use o modo Visual).
 - Cancelar uma conversão no meio de uma etapa do **Microsoft Office** pode
   deixar um processo do Word/PowerPoint aberto em segundo plano.
@@ -70,14 +81,19 @@ conversor/
 │   ├── engines/       # LibreOffice e Microsoft Office (geração de PDF)
 │   └── converters/    # uma implementação por conversão
 ├── ui/                # interface desktop (PySide6)
-│   ├── app.py         # janela principal
-│   ├── pages.py       # Ferramentas, Conversão, Assistente IA, Configurações
+│   ├── app.py         # janela principal e barra lateral
+│   ├── pages.py       # Converter, Conversão, Assistente, Configurações
+│   ├── widgets.py     # folhas desenhadas, cards, bandeja de arquivos, listas
+│   ├── theme.py       # cores, fontes e folha de estilo
+│   ├── icons.py       # ícones vetoriais
 │   ├── worker.py      # conversões em processo separado (não trava a tela)
 │   └── settings.py    # configurações em data/settings.json
 └── paths.py           # tudo fica dentro da pasta do programa (portátil)
-scripts/make_samples.py  # gera arquivos de exemplo
-tests/                   # testes (pytest)
-vendor/                  # LibreOffice Portable, fontes, modelos (fora do Git)
+scripts/
+├── setup_libreoffice.ps1  # baixa e extrai o LibreOffice em vendor/
+└── make_samples.py        # gera arquivos de exemplo
+tests/                     # testes (pytest)
+vendor/                    # LibreOffice, modelos de IA (fora do Git)
 ```
 
 ## Desenvolvimento
@@ -95,8 +111,9 @@ o motor não está disponível.
 ## Roteiro
 
 - [x] Etapa 1: as 6 conversões, interface desktop, motor configurável, modos Visual/Estrutural
-- [ ] Empacotamento portátil (pasta única com Python embutido + LibreOffice Portable)
-- [ ] Fontes embutidas (Carlito/Caladea) para fidelidade sem o Office
+- [x] LibreOffice portátil com fontes embutidas (Carlito/Caladea)
+- [x] Interface redesenhada: arrastar e soltar na tela inicial, resumo de cada lote
+- [ ] Empacotamento portátil (pasta única com Python embutido, sem instalar nada)
 - [ ] Etapa 2: Assistente IA local (chat): OCR para PDFs escaneados, Docling para layouts
       complexos e modelo de visão via llama.cpp para casos difíceis
 

@@ -136,6 +136,49 @@ def _add_picture(doc, shape, max_width) -> bool:
         return False  # formatos como EMF/WMF nem sempre são aceitos
 
 
+def _normalize(text: str) -> str:
+    return " ".join(text.split()).lower()
+
+
+def _repeated_texts(prs) -> set[str]:
+    """Textos que aparecem em boa parte dos slides (rodapés, endereço, logo em texto).
+
+    Muitas apresentações colocam o rodapé como caixa de texto comum em cada
+    slide, e não no slide mestre. No Word isso viraria ruído repetido.
+    """
+    slides = list(prs.slides)
+    if len(slides) < 3:
+        return set()
+    counts: dict[str, int] = {}
+    for slide in slides:
+        seen = {
+            _normalize(shape.text_frame.text)
+            for shape in _sorted_shapes(slide.shapes)
+            if shape.has_text_frame and shape.text_frame.text.strip()
+        }
+        for text in seen:
+            counts[text] = counts.get(text, 0) + 1
+    limit = max(3, len(slides) // 2)
+    return {text for text, n in counts.items() if n >= limit}
+
+
+def _is_page_number(text: str) -> bool:
+    return text.strip().isdigit() and len(text.strip()) <= 3
+
+
+def _first_short_text(slide, repeated: set[str]):
+    """Slides sem placeholder de título: o primeiro texto curto do topo vira o título."""
+    for shape in _sorted_shapes(slide.shapes):
+        if not shape.has_text_frame or _placeholder_type(shape) in SKIP_TYPES:
+            continue
+        text = shape.text_frame.text.strip()
+        if not text or _normalize(text) in repeated or _is_page_number(text):
+            continue
+        short = len(text) <= 90 and text.count("\n") <= 2
+        return shape if short else None
+    return None
+
+
 def convert_structural(
     src: Path, dst: Path, options: ConversionOptions, progress: Progress
 ) -> list[str]:
@@ -153,6 +196,7 @@ def convert_structural(
     total = len(prs.slides)
     if total == 0:
         raise ConversionError("A apresentação não tem slides.")
+    repeated = _repeated_texts(prs)
 
     for index, slide in enumerate(prs.slides, start=1):
         progress((index - 1) / total, f"Lendo slide {index} de {total}")
@@ -160,7 +204,9 @@ def convert_structural(
             (s for s in slide.shapes if _placeholder_type(s) in TITLE_TYPES and s.has_text_frame),
             None,
         )
-        title = title_shape.text_frame.text.strip() if title_shape is not None else ""
+        if title_shape is None:
+            title_shape = _first_short_text(slide, repeated)
+        title = " ".join(title_shape.text_frame.text.split()) if title_shape is not None else ""
         doc.add_heading(title or f"Slide {index}", level=1)
 
         for shape in _sorted_shapes(slide.shapes):
@@ -171,6 +217,9 @@ def convert_structural(
             if ph_type in SKIP_TYPES:
                 continue
             if shape.has_text_frame and shape.text_frame.text.strip():
+                text = shape.text_frame.text
+                if _normalize(text) in repeated or _is_page_number(text):
+                    continue
                 as_bullets = ph_type in (PP_PLACEHOLDER.BODY, PP_PLACEHOLDER.OBJECT)
                 _add_text_frame(doc, shape.text_frame, as_bullets)
             elif getattr(shape, "has_table", False) and shape.has_table:
