@@ -2,6 +2,12 @@
 rem Abre o Conversor Local. Na primeira vez, cria o ambiente e instala as dependências.
 cd /d "%~dp0"
 
+rem Pasta copiada de outro computador: o ambiente antigo aponta para um Python
+rem que não existe aqui. Nesse caso, apaga e prepara de novo.
+if exist ".venv\Scripts\python.exe" (
+    ".venv\Scripts\python.exe" -c "import PySide6" >nul 2>&1 || rmdir /s /q .venv
+)
+
 if not exist ".venv\Scripts\pythonw.exe" (
     echo Preparando o ambiente pela primeira vez, aguarde...
     py -3 -m venv .venv || python -m venv .venv || (

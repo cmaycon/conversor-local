@@ -1,141 +1,101 @@
 # Conversor Local
 
-Conversor de arquivos **PDF, Word (.docx) e PowerPoint (.pptx)** que roda 100%
-no seu computador, no estilo do ILovePDF, mas **offline**: nenhum arquivo sai da
-máquina e funciona sem internet.
+Converta **PDF, Word e PowerPoint** entre si sem enviar seus documentos para
+lugar nenhum. Tudo roda no seu computador, inclusive a inteligência artificial,
+e funciona **sem internet**.
+
+## O problema
+
+Conversores online são práticos, mas para usá-los você precisa **enviar o
+documento para o servidor de outra empresa**. Contratos, documentos pessoais,
+relatórios internos e dados de clientes saem do seu computador, e você não tem
+como saber onde eles ficam guardados nem quem tem acesso. Além disso, sem
+internet eles simplesmente não funcionam.
+
+O Conversor Local resolve isso: os arquivos nunca saem da sua máquina. Não há
+conta, envio nem servidor. Dá para usar até no modo avião.
+
+## O que ele faz
 
 | De ↓ / Para → | PDF | Word | PowerPoint |
 |---|:---:|:---:|:---:|
-| **PDF** | — | ✅ (Aparência / Texto corrido) | ✅ |
-| **Word** | ✅ | — | ✅ (Aparência / Texto corrido) |
-| **PowerPoint** | ✅ | ✅ (Aparência / Texto corrido) | — |
+| **PDF** | — | ✅ | ✅ |
+| **Word** | ✅ | — | ✅ |
+| **PowerPoint** | ✅ | ✅ | — |
 
-## Como usar
+Na conversão para Word ou PowerPoint você escolhe como quer o resultado:
 
-1. Na primeira vez, coloque o LibreOffice dentro da pasta do programa:
+- **Manter a aparência**: cada página ou slide fica igual ao original, e o texto
+  continua editável por cima.
+- **Texto corrido**: o conteúdo vira um documento simples (ou slides com
+  tópicos), fácil de editar.
+
+## Assistente com IA, 100% local
+
+Na aba **Assistente** você anexa o arquivo e escreve o que precisa, do seu
+jeito: *"converte esse PowerPoint em Word pra mim"*. A IA entende o pedido, o
+programa analisa o arquivo e pergunta como você quer o resultado (com uma
+recomendação para aquele arquivo), e a conversão sai na hora.
+
+A IA roda **no seu processador**, sem placa de vídeo e sem internet. Nenhuma
+mensagem ou arquivo é enviado para fora: o motor de IA só aceita conexões do
+próprio computador.
+
+## Como baixar e usar
+
+**Requisitos:** Windows 10 ou 11, [Python 3.11 ou mais novo](https://www.python.org/downloads/)
+e, para o Assistente, uns 4 GB de memória RAM livres.
+
+1. **Baixe o programa.** No GitHub, clique em **Code → Download ZIP** e extraia
+   a pasta onde quiser (ou clone o repositório com o Git ou o GitHub Desktop).
+
+2. **Instale os componentes, uma única vez.** Abra o PowerShell na pasta do
+   programa e rode:
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts\setup_libreoffice.ps1
    ```
 
-2. Dê dois cliques em **`iniciar.bat`**. Na primeira vez ele cria o ambiente
-   Python e instala as dependências.
-3. Escolha a ferramenta (ou arraste o arquivo direto para a janela), adicione os
-   arquivos e clique em **Converter**.
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\setup_ia.ps1
+   ```
 
-Requisitos: Windows 10/11 e Python 3.11 ou mais novo.
+   O primeiro baixa o LibreOffice, usado para gerar PDFs (~370 MB de download,
+   1,5 GB depois de extraído). O segundo baixa a IA (~3 GB) e é opcional: sem
+   ele, só o Assistente fica de fora. Os
+   dois baixam das fontes oficiais, conferem a integridade dos arquivos e
+   guardam tudo dentro da pasta do programa, sem instalar nada no Windows.
 
-### Assistente com IA local
+3. **Abra o programa.** Dê dois cliques em **`iniciar.bat`**. Na primeira vez ele
+   prepara o ambiente do Python e baixa as bibliotecas, o que leva um ou dois
+   minutos.
 
-Na aba **Assistente** você anexa um arquivo e escreve o que quer ("converte esse
-PowerPoint em Word"). O programa analisa o arquivo, pergunta como você quer o
-resultado (com botões e uma recomendação) e faz a conversão. Para instalar a IA,
-rode uma vez (baixa cerca de 3 GB):
+4. **Converta.** Escolha uma ferramenta (ou arraste o arquivo para a janela),
+   adicione os arquivos e clique em **Converter**. Ou abra o **Assistente** e
+   peça com suas palavras.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\setup_ia.ps1
-```
+Depois disso, o programa funciona sem internet. Para levá-lo a outro
+computador, copie a pasta inteira: o LibreOffice e a IA vão junto, sem baixar
+de novo. Lá só é preciso ter o Python e, na primeira abertura, internet para o
+`iniciar.bat` preparar o ambiente.
 
-- **Motor:** [llama.cpp](https://github.com/ggml-org/llama.cpp), versão oficial
-  para Windows que roda só no processador.
-- **Modelo:** [Qwen3.5-4B](https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF)
-  (Apache 2.0), quantizado em 4 bits.
-- **Privacidade:** o motor escuta só em `127.0.0.1`, em modo offline. Nenhum
-  arquivo ou mensagem sai do computador.
-- **Desempenho:** precisa de uns 4 GB de RAM livres. Carrega em ~15 s na primeira
-  vez que a aba é aberta; cada resposta leva de 5 a 20 s num processador de 8 núcleos.
+### Se você tem o Microsoft Office
 
-Divisão de trabalho: a IA entende o pedido e conversa; a análise do arquivo, a
-pergunta sobre o modo (com a recomendação) e a conversão são feitas por código.
-Assim um modelo pequeno, só com CPU, dá conta, e as perguntas e os resultados
-são sempre confiáveis.
+Para gerar PDFs, o programa usa o LibreOffice por padrão. Se o Word e o
+PowerPoint estiverem instalados, você pode escolher o **Microsoft Office** em
+cada conversão ou deixá-lo como padrão em **Configurações**.
 
-### Motor para gerar PDF
+## Limitações atuais
 
-Word → PDF e PowerPoint → PDF precisam de um programa que "desenhe" o documento:
+- PDFs **escaneados** (só imagem) ainda não ganham texto editável.
+- Ainda é preciso ter o Python instalado. Um pacote que roda sem Python e sem
+  nenhuma instalação está nos planos.
+- No modo **Manter a aparência**, formas e ícones ficam no fundo da página: o
+  texto é editável, mas as formas não.
+- Em **texto corrido**, PDFs muito diagramados podem sair desalinhados, e
+  gráficos do PowerPoint não são levados para o Word.
 
-- **LibreOffice** (padrão): gratuito e portátil. O script acima baixa a versão
-  oficial, confere o checksum e a assinatura e extrai em `vendor\libreoffice`,
-  com as fontes Carlito e Caladea (mesmas medidas de Calibri e Cambria).
-- **Microsoft Office**: usa o Word/PowerPoint instalados na máquina, se houver.
-
-O motor é escolhido em cada conversão e o padrão fica em **Configurações**.
-
-### Dois modos: aparência ou texto corrido
-
-Em PDF → Word, Word → PowerPoint e PowerPoint → Word você escolhe:
-
-- **Manter a aparência** (fiel e editável): cada página ou slide fica igual ao
-  original. Formas, cores, ícones e fotos viram o fundo da página e o texto é
-  recriado por cima em caixas editáveis, na mesma posição, fonte, tamanho e cor.
-  Se uma fonte do original não estiver instalada, ela é trocada por uma parecida
-  e o programa avisa.
-- **Conteúdo editável** (texto corrido): títulos viram slides e parágrafos viram
-  tópicos (ou o contrário); no PDF → Word, o texto vira um documento corrido com
-  tabelas. Fica fácil de editar, mas o layout original não é mantido. Rodapés
-  repetidos em todos os slides são descartados.
-
-### Linha de comando
-
-```powershell
-.venv\Scripts\python.exe -m conversor relatorio.pdf --para docx
-.venv\Scripts\python.exe -m conversor aula.pptx --para docx --modo structural
-.venv\Scripts\python.exe -m conversor contrato.docx --para pdf --motor msoffice --saida C:\saida
-```
-
-## Como funciona cada conversão
-
-| Conversão | Técnica |
-|---|---|
-| Word/PowerPoint → PDF | LibreOffice headless ou Microsoft Office (COM) |
-| PDF → Word (aparência) | PyMuPDF: a página vira o fundo, sem o texto; o texto volta por cima em caixas de texto flutuantes do Word (DrawingML), na mesma posição, fonte e cor |
-| PDF → Word (texto corrido) | [pdf2docx](https://github.com/ArtifexSoftware/pdf2docx) (análise de layout com PyMuPDF) |
-| PDF → PowerPoint | A mesma técnica do PDF → Word (aparência), com o fundo e as caixas de texto no slide |
-| Word ↔ PowerPoint (aparência) | Motor de PDF → PDF → mesma técnica acima |
-| Word → PowerPoint (estrutural) | python-docx lê títulos, listas, tabelas e imagens → python-pptx monta os slides |
-| PowerPoint → Word (estrutural) | python-pptx lê títulos, textos, tabelas, imagens e notas → python-docx monta o documento |
-
-Limitações conhecidas:
-
-- PDFs **escaneados** (só imagem) não ganham texto editável. Isso virá com OCR no módulo de IA.
-- No modo **Manter a aparência**, formas e ícones fazem parte da imagem de fundo:
-  o texto é editável, mas as formas não. Cada linha ou parágrafo é uma caixa
-  separada, então o texto não "flui" de uma caixa para outra.
-- PDF → Word em **texto corrido** funciona bem com documentos de texto, mas PDFs
-  muito diagramados saem com sobreposições (use Manter a aparência). Reorganizar
-  esses documentos em texto corrido é tarefa para o módulo de IA.
-- No modo Estrutural, **gráficos** do PowerPoint não são convertidos (use o modo Visual).
-- Cancelar uma conversão no meio de uma etapa do **Microsoft Office** pode
-  deixar um processo do Word/PowerPoint aberto em segundo plano.
-
-## Estrutura do projeto
-
-```
-conversor/
-├── ai/                # Assistente: análise de arquivos, servidor llama.cpp, conversa
-├── core/              # motor de conversão (não depende da interface)
-│   ├── formats.py     # formatos, opções, erros
-│   ├── engines/       # LibreOffice e Microsoft Office (geração de PDF)
-│   └── converters/    # uma implementação por conversão
-├── ui/                # interface desktop (PySide6)
-│   ├── app.py         # janela principal e barra lateral
-│   ├── pages.py       # Converter, Conversão, Configurações
-│   ├── assistant_page.py  # chat do Assistente
-│   ├── widgets.py     # folhas desenhadas, cards, bandeja de arquivos, listas
-│   ├── theme.py       # cores, fontes e folha de estilo
-│   ├── icons.py       # ícones vetoriais
-│   ├── worker.py      # conversões em processo separado (não trava a tela)
-│   └── settings.py    # configurações em data/settings.json
-└── paths.py           # tudo fica dentro da pasta do programa (portátil)
-scripts/
-├── setup_libreoffice.ps1  # baixa e extrai o LibreOffice em vendor/
-├── setup_ia.ps1           # baixa o llama.cpp e o modelo de IA em vendor/
-└── make_samples.py        # gera arquivos de exemplo
-tests/                     # testes (pytest)
-vendor/                    # LibreOffice, modelos de IA (fora do Git)
-```
-
-## Desenvolvimento
+## Para desenvolvedores
 
 ```powershell
 py -3.13 -m venv .venv
@@ -144,23 +104,42 @@ py -3.13 -m venv .venv
 .venv\Scripts\python.exe -m conversor
 ```
 
-Os testes que dependem do LibreOffice ou do Microsoft Office são pulados quando
-o motor não está disponível.
+Também há linha de comando:
 
-## Roteiro
+```powershell
+.venv\Scripts\python.exe -m conversor relatorio.pdf --para docx
+.venv\Scripts\python.exe -m conversor aula.pptx --para docx --modo structural
+.venv\Scripts\python.exe -m conversor contrato.docx --para pdf --motor msoffice --saida C:\saida
+```
 
-- [x] Etapa 1: as 6 conversões, interface desktop, motor configurável, modos Visual/Estrutural
-- [x] LibreOffice portátil com fontes embutidas (Carlito/Caladea)
-- [x] Interface redesenhada: arrastar e soltar na tela inicial, resumo de cada lote
-- [ ] Empacotamento portátil (pasta única com Python embutido, sem instalar nada)
-- [x] Modo "Manter a aparência" com texto editável em PDF → Word e PowerPoint → Word
-- [x] Etapa 2a: Assistente IA local (chat) que conhece as ferramentas do programa,
-      analisa o arquivo, pergunta como o usuário quer o resultado e converte
-- [ ] Etapa 2b: OCR para PDFs escaneados
-- [ ] Etapa 2c: casos difíceis (reorganizar PDFs diagramados em texto corrido,
-      modelo de visão)
+Como funciona por dentro:
+
+| Peça | Tecnologia |
+|---|---|
+| Interface | PySide6 (Qt) |
+| Word/PowerPoint → PDF | LibreOffice ou Microsoft Office |
+| Manter a aparência | PyMuPDF: a página vira o fundo, sem o texto, e o texto volta por cima em caixas editáveis na mesma posição, fonte e cor |
+| PDF → Word em texto corrido | [pdf2docx](https://github.com/ArtifexSoftware/pdf2docx) |
+| Word ↔ PowerPoint em texto corrido | python-docx e python-pptx |
+| IA local | [llama.cpp](https://github.com/ggml-org/llama.cpp) (só CPU, em `127.0.0.1`, modo offline) com o modelo [Qwen3.5-4B](https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF) |
+
+No Assistente, a IA entende o pedido e conversa; a análise do arquivo, a
+pergunta sobre o modo e a conversão são feitas por código. Assim um modelo
+pequeno dá conta só com o processador, e as conversões são sempre as mesmas,
+já testadas, da tela Converter.
+
+```
+conversor/
+├── ai/      # Assistente: análise de arquivos, servidor de IA, conversa
+├── core/    # conversões (independe da interface)
+├── ui/      # interface desktop
+└── paths.py # tudo fica dentro da pasta do programa (portátil)
+scripts/     # instalação do LibreOffice e da IA, arquivos de exemplo
+tests/       # testes (pytest)
+vendor/      # LibreOffice e IA, baixados pelos scripts (fora do Git)
+```
 
 ## Licença
 
 [AGPL-3.0](LICENSE). O projeto usa o PyMuPDF, que é AGPL, então o código deste
-projeto também precisa ser aberto.
+projeto também é aberto.
