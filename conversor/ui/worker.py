@@ -1,0 +1,124 @@
+"""Execução das conversões em segundo plano.
+
+Cada lote roda num processo separado: a interface nunca trava (nem com
+bibliotecas que seguram o GIL do Python) e "Cancelar" pode encerrar o
+processo na hora, sem deixar arquivos pela metade.
+"""
+
+from __future__ import annotations
+
+import multiprocessing as mp
+import queue
+import traceback
+from dataclasses import dataclass
+from pathlib import Path
+
+from PySide6.QtCore import QThread, Signal
+
+from ..core import ConversionError, ConversionOptions, Format
+
+
+@dataclass
+class Job:
+    files: list[Path]
+    target: Format
+    options: ConversionOptions
+    out_dir: Path | None = None
+
+
+def _run_batch(job: Job, events: mp.Queue) -> None:
+    """Roda no processo filho."""
+    from ..core import convert
+
+    for index, src in enumerate(job.files):
+        events.put(("start", index))
+
+        def progress(fraction, message, _i=index):
+            events.put(("progress", _i, fraction, message))
+
+        try:
+            result = convert(src, job.target, job.options, job.out_dir, progress)
+            events.put(("done", index, str(result.output), result.warnings))
+        except ConversionError as exc:
+            events.put(("error", index, str(exc)))
+        except Exception as exc:  # erro inesperado: mostra o essencial
+            detail = traceback.format_exc(limit=3)
+            events.put(("error", index, f"Erro inesperado: {exc}\n\n{detail}"))
+    events.put(("finished",))
+
+
+def _kill_tree(pid: int) -> None:
+    """Encerra o processo e os filhos dele (ex.: soffice.exe do LibreOffice).
+
+    No Windows, matar o pai não mata os filhos automaticamente.
+    """
+    import psutil
+
+    try:
+        parent = psutil.Process(pid)
+    except psutil.NoSuchProcess:
+        return
+    procs = parent.children(recursive=True) + [parent]
+    for proc in procs:
+        try:
+            proc.kill()
+        except psutil.NoSuchProcess:
+            pass
+    psutil.wait_procs(procs, timeout=5)
+
+
+class ConversionWorker(QThread):
+    started_file = Signal(int)
+    progress = Signal(int, object, str)  # índice, fração (float ou None), mensagem
+    file_done = Signal(int, str, list)   # índice, arquivo gerado, avisos
+    file_failed = Signal(int, str)       # índice, mensagem
+    batch_finished = Signal(bool)        # True se foi cancelado
+
+    def __init__(self, job: Job, parent=None) -> None:
+        super().__init__(parent)
+        self.job = job
+        self._cancel = False
+        self._process: mp.Process | None = None
+
+    def cancel(self) -> None:
+        self._cancel = True
+
+    def run(self) -> None:
+        ctx = mp.get_context("spawn")
+        events: mp.Queue = ctx.Queue()
+        self._process = ctx.Process(target=_run_batch, args=(self.job, events), daemon=True)
+        self._process.start()
+        pending = set(range(len(self.job.files)))
+
+        while True:
+            if self._cancel:
+                _kill_tree(self._process.pid)
+                self._process.join(5)
+                self.batch_finished.emit(True)
+                return
+            try:
+                event = events.get(timeout=0.1)
+            except queue.Empty:
+                if not self._process.is_alive():
+                    # O processo morreu sem avisar (falta de memória, crash nativo)
+                    for index in sorted(pending):
+                        self.file_failed.emit(index, "O processo de conversão foi encerrado inesperadamente.")
+                    self.batch_finished.emit(False)
+                    return
+                continue
+
+            kind = event[0]
+            if kind == "start":
+                self.started_file.emit(event[1])
+            elif kind == "progress":
+                self.progress.emit(event[1], event[2], event[3])
+            elif kind == "done":
+                pending.discard(event[1])
+                self.file_done.emit(event[1], event[2], event[3])
+            elif kind == "error":
+                pending.discard(event[1])
+                self.file_failed.emit(event[1], event[2])
+            elif kind == "finished":
+                self._process.join(5)
+                self.batch_finished.emit(False)
+                return

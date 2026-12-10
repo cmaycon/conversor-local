@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+build/
+dist/
+*.spec
+
+# Dados locais do app (configurações, perfil do LibreOffice)
+data/
+
+# Programas embutidos (LibreOffice Portable, fontes, modelos de IA): grandes demais para o Git
+vendor/*
+!vendor/README.md
+
+# Arquivos de teste gerados
+samples/
+
+# Sistema / editores
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# Arquivos de teste pessoais (não vão para o GitHub)
+arquivos-teste/

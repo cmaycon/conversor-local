@@ -1,0 +1,136 @@
+"""Testes do motor de conversão.
+
+Os testes que dependem do LibreOffice ou do Microsoft Office são pulados
+quando o motor não está disponível na máquina.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pymupdf
+import pytest
+from docx import Document
+from pptx import Presentation
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "scripts"))
+
+from conversor.core import (  # noqa: E402
+    ConversionError,
+    ConversionOptions,
+    Engine,
+    Format,
+    Mode,
+    convert,
+    output_path,
+)
+from conversor.core.engines import libreoffice, msoffice  # noqa: E402
+import make_samples  # noqa: E402
+
+ENGINES = [
+    pytest.param(Engine.LIBREOFFICE, marks=pytest.mark.skipif(
+        not libreoffice.is_available(), reason="LibreOffice não encontrado")),
+    pytest.param(Engine.MSOFFICE, marks=pytest.mark.skipif(
+        not msoffice.is_available(), reason="Microsoft Office não instalado")),
+]
+
+
+@pytest.fixture()
+def samples(tmp_path: Path) -> Path:
+    make_samples.make_docx(tmp_path / "exemplo.docx")
+    make_samples.make_pptx(tmp_path / "exemplo.pptx")
+
+    pdf = pymupdf.open()
+    for n in range(2):
+        page = pdf.new_page()
+        page.insert_text((72, 80), f"Título da página {n + 1}", fontsize=20)
+        page.insert_text((72, 120), "Texto com acentuação: ação, você.", fontsize=12)
+    pdf.save(tmp_path / "texto.pdf")
+    return tmp_path
+
+
+def test_output_path_never_overwrites(tmp_path: Path) -> None:
+    src = tmp_path / "a.pdf"
+    src.write_bytes(b"")
+    assert output_path(src, Format.DOCX).name == "a.docx"
+    (tmp_path / "a.docx").write_bytes(b"x")
+    assert output_path(src, Format.DOCX).name == "a (1).docx"
+
+
+def test_rejects_unknown_format(tmp_path: Path) -> None:
+    src = tmp_path / "planilha.xlsx"
+    src.write_bytes(b"")
+    with pytest.raises(ConversionError):
+        convert(src, Format.PDF)
+
+
+def test_corrupt_pdf_gives_friendly_error(tmp_path: Path) -> None:
+    src = tmp_path / "ruim.pdf"
+    src.write_text("não é pdf")
+    with pytest.raises(ConversionError, match="corrompido"):
+        convert(src, Format.DOCX)
+    assert not (tmp_path / "ruim.docx").exists()  # nada pela metade
+
+
+def test_pdf_to_docx(samples: Path) -> None:
+    result = convert(samples / "texto.pdf", Format.DOCX)
+    text = "\n".join(p.text for p in Document(str(result.output)).paragraphs)
+    assert "Título da página 1" in text
+    assert "ação" in text
+
+
+@pytest.mark.parametrize("editable", [True, False])
+def test_pdf_to_pptx(samples: Path, editable: bool) -> None:
+    options = ConversionOptions(editable_text=editable)
+    result = convert(samples / "texto.pdf", Format.PPTX, options)
+    prs = Presentation(str(result.output))
+    assert len(prs.slides) == 2
+    texts = [s.text_frame.text for s in prs.slides[0].shapes if s.has_text_frame]
+    if editable:
+        assert any("Título da página 1" in t for t in texts)
+    else:
+        assert texts == []
+
+
+def test_docx_to_pptx_structural(samples: Path) -> None:
+    options = ConversionOptions(mode=Mode.STRUCTURAL)
+    result = convert(samples / "exemplo.docx", Format.PPTX, options)
+    prs = Presentation(str(result.output))
+    titles = [s.shapes.title.text for s in prs.slides if s.shapes.title is not None]
+    assert titles[0] == "Relatório de Exemplo"
+    assert "Introdução" in titles
+    assert any(t.startswith("Conclusão") for t in titles)
+    assert any(sh.has_table for s in prs.slides for sh in s.shapes if hasattr(sh, "has_table"))
+
+
+def test_pptx_to_docx_structural(samples: Path) -> None:
+    options = ConversionOptions(mode=Mode.STRUCTURAL)
+    result = convert(samples / "exemplo.pptx", Format.DOCX, options)
+    doc = Document(str(result.output))
+    headings = [p.text for p in doc.paragraphs if p.style.name.startswith("Heading")]
+    assert headings == ["Apresentação de Exemplo", "Tópicos", "Tabela e imagem"]
+    body = "\n".join(p.text for p in doc.paragraphs)
+    assert body.count("Apresentação de Exemplo") == 1  # título não se repete
+    assert "Lembrar de falar sobre os tópicos." in body
+    assert len(doc.tables) == 1
+    assert len(doc.inline_shapes) == 1
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+@pytest.mark.parametrize("name", ["exemplo.docx", "exemplo.pptx"])
+def test_office_to_pdf(samples: Path, engine: Engine, name: str) -> None:
+    result = convert(samples / name, Format.PDF, ConversionOptions(engine=engine))
+    with pymupdf.open(result.output) as pdf:
+        assert pdf.page_count >= 1
+
+
+@pytest.mark.parametrize("engine", ENGINES)
+def test_visual_modes(samples: Path, engine: Engine) -> None:
+    options = ConversionOptions(engine=engine, mode=Mode.VISUAL)
+    pptx = convert(samples / "exemplo.docx", Format.PPTX, options)
+    assert len(Presentation(str(pptx.output)).slides) >= 1
+    docx = convert(samples / "exemplo.pptx", Format.DOCX, options)
+    assert len(Document(str(docx.output)).inline_shapes) == 3  # um slide por página

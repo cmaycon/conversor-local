@@ -1,0 +1,14 @@
+[project]
+name = "conversor-local"
+version = "0.1.0"
+description = "Conversor offline entre PDF, Word e PowerPoint, com interface desktop."
+readme = "README.md"
+license = { text = "AGPL-3.0-or-later" }
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# O faulthandler do pytest acusa exceções COM que o Office lança e o próprio
+# pywin32 já trata (ex.: 0x80010108 ao fechar o Word). Desligado para não
+# poluir a saída dos testes.
+addopts = "-p no:faulthandler"
