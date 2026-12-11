@@ -124,6 +124,10 @@ class MainWindow(QMainWindow):
 
     def open_pdf_tool_with_files(self, operation: str, files) -> None:
         self.open_pdf_tool(operation)
+        if not self.pdf_page.is_busy():
+            # Arquivos arrastados agora substituem a lista anterior, na ordem
+            # em que vieram (o primeiro é o A / a camada de baixo)
+            self.pdf_page.clear_files()
         self.pdf_page.add_files(files)
 
     def open_tool(self, src, dst) -> None:

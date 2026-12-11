@@ -159,7 +159,7 @@ class ToolsPage(QWidget):
         pdf_grid.setHorizontalSpacing(20)
         pdf_grid.addWidget(label("Ferramentas de PDF", "H2"), 0, 0, 1, 3)
         for col, tool in enumerate(PDF_TOOLS.values()):
-            card = ToolCard(Format.PDF, Format.PDF, tool.title, tool.card_text)
+            card = ToolCard(Format.PDF, Format.PDF, tool.title, tool.card_text, badge=tool.icon)
             card.clicked.connect(lambda op=tool.operation: self.pdf_tool_selected.emit(op))
             pdf_grid.addWidget(card, 1, col)
         for col in range(3):

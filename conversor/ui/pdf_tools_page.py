@@ -42,6 +42,11 @@ class PdfTool:
     button: str
     verb: str  # usado em "Juntado em arquivo.pdf"
 
+    @property
+    def icon(self) -> str:
+        """Selo das folhas no cartão e no título: páginas empilhadas ou camadas."""
+        return "merge" if self.operation == pdf_tools.MERGE else "layers"
+
 
 PDF_TOOLS: dict[str, PdfTool] = {
     pdf_tools.MERGE: PdfTool(
@@ -108,7 +113,8 @@ class PdfToolPage(QWidget):
 
         head = QHBoxLayout()
         head.setSpacing(18)
-        head.addWidget(SheetPair(Format.PDF, Format.PDF, 72))
+        self.art = SheetPair(Format.PDF, Format.PDF, 72)
+        head.addWidget(self.art)
         title_box = QWidget()
         title_box.setMaximumWidth(700)
         titles = QVBoxLayout(title_box)
@@ -208,8 +214,7 @@ class PdfToolPage(QWidget):
         mb.addWidget(self._section("Ordem das páginas"))
         self.order_choices = {
             pdf_tools.SEQUENCE: Choice("Um arquivo depois do outro",
-                                       "Todas as páginas do A, depois as do B, e assim por diante. "
-                                       "Use as setas da lista para mudar a ordem."),
+                                       "Todas as páginas do A, depois as do B… Na ordem da lista."),
             pdf_tools.INTERLEAVE: Choice("Intercalar as páginas",
                                          "A1, B1, A2, B2… Útil para juntar frentes e versos "
                                          "escaneados separadamente."),
@@ -313,6 +318,8 @@ class PdfToolPage(QWidget):
             return
         self.tool = PDF_TOOLS[operation]
         self.title.setText(self.tool.title)
+        self.art.badge = self.tool.icon
+        self.art.update()
         self.description.setText(self.tool.description)
         merge = operation == pdf_tools.MERGE
         self.merge_box.setVisible(merge)

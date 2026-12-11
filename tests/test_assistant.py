@@ -239,19 +239,54 @@ def test_merge_invalid_order_goes_back_to_ai(two_pdfs) -> None:
     assert "não existe" in bot.messages[-2]["content"]  # o erro foi para a IA explicar
 
 
-def test_merge_needs_two_pdfs(pptx: Path, two_pdfs) -> None:
+def test_merge_needs_two_files(two_pdfs) -> None:
     runs: list = []
     bot = make_pdf_bot([call("juntar_pdfs", arquivos=["contrato.pdf"])], runs)
     bot.attach(two_pdfs[0])
     events, emit = collect()
     bot.send("junta", emit)
-    assert runs == [] and any(k == "text_done" and "dois PDFs" in d for k, d in events)
+    assert runs == [] and any(k == "text_done" and "dois arquivos" in d for k, d in events)
 
-    bot = make_pdf_bot([call("juntar_pdfs", arquivos=["contrato.pdf", "aula.pptx"]), say("Precisa ser PDF.")], runs)
+
+def test_merge_converts_powerpoint_first(tmp_path: Path, pptx: Path, two_pdfs) -> None:
+    """ "Quero o PDF e o PowerPoint num PDF só": converte, junta e não deixa o PDF intermediário."""
+    runs: list = []
+    converted: list[Path] = []
+
+    def run_conversion(src, target, options):
+        out = src.with_suffix(".pdf")
+        _pdf(out, 2, "SLIDE")
+        converted.append(out)
+        return out, []
+
+    def run_pdf_tool(operation, files, params):
+        runs.append((operation, [f.name for f in files], params))
+        result = pdf_tools.run(operation, files, **params)
+        return result.output, result.warnings
+
+    bot = Assistant(FakeServer([call("juntar_pdfs", arquivos=["contrato.pdf", "aula.pptx"])]),
+                    run_conversion, ConversionOptions, run_pdf_tool=run_pdf_tool)
     bot.attach(two_pdfs[0])
     bot.attach(pptx)
-    bot.send("junta", emit)
-    assert runs == [] and "não PDF" in bot.messages[-2]["content"]
+    events, emit = collect()
+    bot.send("junta o contrato e depois a aula num pdf só", emit)
+    assert [d for k, d in events if k == "status"] == ["Convertendo aula.pptx para PDF…"]
+    assert runs == [("juntar", ["contrato.pdf", "aula.pdf"], {"order": "sequencia"})]
+    final = [d for k, d in events if k == "text_done"][-1]
+    assert "Juntei contrato.pdf e aula.pptx" in final and "converti aula.pptx para PDF" in final
+    assert not converted[0].exists()  # o PDF intermediário foi apagado
+
+
+def test_typed_order_with_file_names(two_pdfs) -> None:
+    runs: list = []
+    bot = make_pdf_bot([call("juntar_pdfs", arquivos=["contrato.pdf", "anexo.pdf"])], runs)
+    for path in two_pdfs:
+        bot.attach(path)
+    events, emit = collect()
+    bot.send("mescla esses pdfs", emit)
+    bot.send("contrato 1, anexo, contrato 2 até o fim", emit)
+    assert runs == [("juntar", ["contrato.pdf", "anexo.pdf"],
+                     {"order": "personalizada", "custom_order": "A 1, B, A 2-fim"})]
 
 
 def test_overlay_asks_who_is_below(tmp_path: Path, two_pdfs) -> None:

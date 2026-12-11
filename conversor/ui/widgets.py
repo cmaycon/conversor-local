@@ -218,9 +218,10 @@ class SheetIcon(QWidget):
 class SheetPair(QWidget):
     """Folha de origem inclinada atrás, folha de destino na frente: a conversão."""
 
-    def __init__(self, src: Format, dst: Format, height: int = 78, parent=None) -> None:
+    def __init__(self, src: Format, dst: Format, height: int = 78, badge: str = "arrow", parent=None) -> None:
         super().__init__(parent)
         self.src, self.dst = src, dst
+        self.badge = badge  # ícone do selo: "arrow" (converter), "merge", "layers"
         self.setFixedSize(int(height * 1.25), height)
 
     def set_formats(self, src: Format, dst: Format) -> None:
@@ -243,7 +244,7 @@ class SheetPair(QWidget):
         p.drawEllipse(c, radius, radius)
         p.drawPixmap(
             QRectF(c.x() - radius * 0.62, c.y() - radius * 0.62, radius * 1.24, radius * 1.24).toRect(),
-            icons.pixmap("arrow", "#FFFFFF", int(radius * 2)),
+            icons.pixmap(self.badge, "#FFFFFF", int(radius * 2)),
         )
 
 
@@ -292,7 +293,8 @@ class ClickableFrame(QFrame):
 
 
 class ToolCard(ClickableFrame):
-    def __init__(self, src: Format, dst: Format, title: str, text: str, parent=None) -> None:
+    def __init__(self, src: Format, dst: Format, title: str, text: str, parent=None,
+                 badge: str = "arrow") -> None:
         super().__init__(parent)
         self.setObjectName("ToolCard")
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
@@ -304,7 +306,7 @@ class ToolCard(ClickableFrame):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(18, 14, 18, 16)
         lay.setSpacing(4)
-        lay.addWidget(SheetPair(src, dst, 76), 0, Qt.AlignLeft)
+        lay.addWidget(SheetPair(src, dst, 76, badge), 0, Qt.AlignLeft)
         lay.addSpacing(4)
         lay.addWidget(label(title, "ToolTitle"))
         lay.addWidget(label(text, "ToolText", wrap=True))

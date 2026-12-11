@@ -7,10 +7,12 @@ numa thread separada (AITask); a tela só recebe eventos e desenha.
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import QThread, Qt, Signal
+from PySide6.QtCore import QPointF, QThread, QTimer, Qt, Signal
+from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
@@ -94,9 +96,20 @@ def _row(widget: QWidget, mine: bool) -> QHBoxLayout:
 
 
 class Bubble(QLabel):
-    """Balão de mensagem. A largura acompanha o texto, até BUBBLE_WIDTH."""
+    """Balão de mensagem. A largura acompanha o texto, até BUBBLE_WIDTH.
+
+    As respostas da IA aparecem como se estivessem sendo digitadas: o texto que
+    chega (ou a mensagem pronta do programa) é revelado aos poucos, com um
+    cursor no fim. Negrito e listas escritos pela IA ("**assim**", "- item")
+    viram formatação de verdade.
+    """
 
     PADDING_X = 14
+    TICK_MS = 16          # ~60 quadros por segundo
+    CHASE = 24            # quanto maior, mais devagar alcança um texto longo
+    CARET = "▍"
+
+    typing_finished = Signal()
 
     def __init__(self, text: str = "", mine: bool = False, kind: str = "", parent=None) -> None:
         super().__init__(parent)
@@ -104,12 +117,20 @@ class Bubble(QLabel):
         self.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.setFont(theme.font(10.5))
         self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Minimum)
+        # Texto do usuário é mostrado como veio; o da IA aceita negrito e listas
+        self._markdown = not mine and kind != "error"
+        self.setTextFormat(Qt.MarkdownText if self._markdown else Qt.PlainText)
         self._bg, self._fg = (theme.ACCENT_TINT, theme.INK) if mine else (theme.PAPER_SOFT, theme.INK)
         if kind == "error":
             self._bg, self._fg = theme.DANGER_TINT, theme.DANGER
         self._paint(self._fg)
-        self.streamed = ""
-        self.setText(text)
+        self.streamed = ""   # texto completo que o balão vai mostrar
+        self._shown = 0      # quantos caracteres já aparecem
+        self._timer = QTimer(self)
+        self._timer.setInterval(self.TICK_MS)
+        self._timer.timeout.connect(self._tick)
+        if text:
+            self.set_final(text)
 
     def _paint(self, color: str) -> None:
         self.setStyleSheet(
@@ -117,20 +138,121 @@ class Bubble(QLabel):
             f" padding: 10px {self.PADDING_X}px;"
         )
 
-    def setText(self, text: str) -> None:  # noqa: N802 (nome do Qt)
-        super().setText(text)
+    def _fit(self, text: str) -> None:
+        """Largura pelo texto completo: o balão não fica mudando de largura enquanto digita."""
         metrics = self.fontMetrics()
         longest = max((metrics.horizontalAdvance(line) for line in text.splitlines()), default=0)
+        longest += metrics.horizontalAdvance(self.CARET)
         self.setFixedWidth(min(BUBBLE_WIDTH, longest + 2 * self.PADDING_X + 6))
 
-    def set_waiting(self) -> None:
-        self._paint(theme.INK_FAINT)
-        self.setText("Pensando…")
+    def _show(self, text: str) -> None:
+        if self._markdown:
+            # No Markdown, uma quebra de linha sozinha some: vira quebra de verdade
+            text = text.replace("\n", "  \n")
+        super().setText(text)
+
+    @property
+    def typing(self) -> bool:
+        return self._timer.isActive()
 
     def set_final(self, text: str) -> None:
+        """Mostra o texto inteiro de uma vez (mensagens do usuário, avisos)."""
+        self._timer.stop()
         self._paint(self._fg)
         self.streamed = text
-        self.setText(text)
+        self._shown = len(text)
+        self._fit(text)
+        self._show(text)
+
+    def type_to(self, text: str) -> None:
+        """Anima até mostrar ``text``. Pode ser chamado de novo enquanto digita."""
+        self._paint(self._fg)
+        # O que já apareceu e continua igual não é digitado de novo
+        same = 0
+        limit = min(self._shown, len(text))
+        while same < limit and text[same] == self.streamed[same]:
+            same += 1
+        self._shown = same
+        self.streamed = text
+        self._fit(text)
+        if not self._timer.isActive():
+            self._timer.start()
+            self._tick()
+
+    def _tick(self) -> None:
+        backlog = len(self.streamed) - self._shown
+        if backlog <= 0:
+            self._timer.stop()
+            self._show(self.streamed)
+            self.typing_finished.emit()
+            return
+        # Devagar quando a IA ainda escreve; mais rápido se há muito texto esperando
+        self._shown += max(1, backlog // self.CHASE)
+        visible = self.streamed[:self._shown]
+        if self._markdown and visible.count("**") % 2:
+            visible += "**"  # negrito aberto: fecha para não aparecer os asteriscos
+        self._show(visible + self.CARET)
+
+
+class TypingIndicator(QFrame):
+    """"A IA está trabalhando": três pontos que ondulam e o que está sendo feito."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setObjectName("TypingIndicator")
+        self.setStyleSheet(
+            f"QFrame#TypingIndicator {{ background: {theme.PAPER_SOFT}; border-radius: 14px; }}"
+        )
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(14, 10, 16, 10)
+        lay.setSpacing(10)
+        self.dots = _Dots()
+        lay.addWidget(self.dots, 0, Qt.AlignVCenter)
+        self.text = label("", "Muted")
+        lay.addWidget(self.text)
+        self.hide()
+
+    def show_status(self, text: str) -> None:
+        self.text.setText(text)
+        self.dots.start()
+        self.show()
+
+    def stop(self) -> None:
+        self.dots.stop()
+        self.hide()
+
+
+class _Dots(QWidget):
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setFixedSize(30, 12)
+        self.phase = 0.0
+        self._timer = QTimer(self)
+        self._timer.setInterval(40)
+        self._timer.timeout.connect(self._step)
+
+    def start(self) -> None:
+        if not self._timer.isActive():
+            self._timer.start()
+
+    def stop(self) -> None:
+        self._timer.stop()
+
+    def _step(self) -> None:
+        self.phase = (self.phase + 0.04) % 1.0
+        self.update()
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        color = QColor(theme.ACCENT)
+        for i in range(3):
+            # Cada ponto sobe e acende um pouco depois do anterior
+            wave = max(0.0, math.sin((self.phase - i * 0.16) * 2 * math.pi))
+            color.setAlphaF(0.35 + 0.65 * wave)
+            p.setBrush(color)
+            p.drawEllipse(QPointF(5 + i * 10, 7 - 2.5 * wave), 3.2, 3.2)
 
 
 class FileChip(QFrame):
@@ -262,6 +384,8 @@ class AssistantPage(QWidget):
         self.state = "off"  # off | starting | ready | unavailable
         self.attachments: list[Path] = []
         self._bubble: Bubble | None = None   # resposta sendo escrita
+        self._last_bubble: Bubble | None = None  # pode continuar digitando depois de pronta
+        self._status_text = "Pensando…"
         self._row_widget: FileRow | None = None
         self._open_questions: list[QuestionCard] = []
         self._queued: Callable | None = None  # pedido feito enquanto a IA carregava
@@ -306,10 +430,17 @@ class AssistantPage(QWidget):
         self.scroll.setFrameShape(QFrame.NoFrame)
         self.scroll.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
         inner = QWidget()
-        self.messages = QVBoxLayout(inner)
-        self.messages.setContentsMargins(24, 22, 24, 12)
+        outer = QVBoxLayout(inner)
+        outer.setContentsMargins(24, 22, 24, 12)
+        outer.setSpacing(12)
+        self.messages = QVBoxLayout()
+        self.messages.setContentsMargins(0, 0, 0, 0)
         self.messages.setSpacing(12)
         self.messages.addStretch()
+        outer.addLayout(self.messages)
+        # Sempre depois da última mensagem: mostra que a IA está trabalhando
+        self.indicator = TypingIndicator()
+        outer.addLayout(_row(self.indicator, False))
         self.scroll.setWidget(inner)
         self.scroll.verticalScrollBar().rangeChanged.connect(
             lambda _a, b: self.scroll.verticalScrollBar().setValue(b))
@@ -403,6 +534,7 @@ class AssistantPage(QWidget):
             _delete_layout_item(item)
         self._open_questions = []
         self._bubble = None
+        self._last_bubble = None
         self._welcome()
 
     # ----------------------------------------------------------------- estado
@@ -428,6 +560,8 @@ class AssistantPage(QWidget):
         self.send_btn.setEnabled(self.state == "ready" or (self.state == "starting" and self._queued is None))
         self.stop_btn.setVisible(busy)
         self.new_btn.setEnabled(not busy)
+        if hasattr(self, "indicator"):
+            self._update_indicator()
 
     # ------------------------------------------------------------ mensagens
     def _add(self, layout_or_widget) -> None:
@@ -483,9 +617,25 @@ class AssistantPage(QWidget):
     def _ensure_bubble(self) -> Bubble:
         if self._bubble is None:
             self._bubble = Bubble()
-            self._bubble.set_waiting()
+            self._bubble.typing_finished.connect(self._update_indicator)
+            self._last_bubble = self._bubble
             self._add(_row(self._bubble, False))
         return self._bubble
+
+    def _set_status(self, text: str) -> None:
+        self._status_text = text
+        self._update_indicator()
+
+    def _update_indicator(self) -> None:
+        """Pontinhos com o que a IA está fazendo, sempre que ela trabalha e nada
+        mais na tela mostra isso (um balão sendo digitado ou um cartão com progresso)."""
+        waiting = self._busy() or (self.state == "starting" and self._queued is not None)
+        typing = self._last_bubble is not None and self._last_bubble.typing
+        if waiting and not typing and self._row_widget is None:
+            text = "Preparando a IA…" if self.state == "starting" else self._status_text
+            self.indicator.show_status(text)
+        else:
+            self.indicator.stop()
 
     def _drop_empty_bubble(self) -> None:
         if self._bubble is not None and not self._bubble.streamed:
@@ -554,7 +704,6 @@ class AssistantPage(QWidget):
 
         if self.state == "starting":
             self._queued = talk  # roda assim que a IA terminar de carregar
-            self._ensure_bubble()
             self._refresh()
         else:
             self._run(talk)
@@ -612,12 +761,14 @@ class AssistantPage(QWidget):
         if kind == "ready":
             self.state = "ready"
         elif kind == "thinking":
-            self._ensure_bubble()
+            self._status_text = "Pensando…"
+        elif kind == "status":
+            self._status_text = data
         elif kind == "text":
             bubble = self._ensure_bubble()
-            bubble.set_final(bubble.streamed + data)
+            bubble.type_to(bubble.streamed + data)
         elif kind == "text_done":
-            self._ensure_bubble().set_final(data)
+            self._ensure_bubble().type_to(data)
             self._bubble = None
         elif kind == "ask":
             self._drop_empty_bubble()
@@ -671,6 +822,7 @@ class AssistantPage(QWidget):
                 self._queued = None
             self._add(_row(Bubble(data, kind="error"), False))
         self._refresh()
+        self._update_indicator()
 
 
 def _open(path: Path | None) -> None:
