@@ -30,14 +30,15 @@ from ..core import Format
 from . import icons, theme
 from .settings import Settings
 from .widgets import FileRow, SheetIcon, dropped_paths, label, lift
-from .worker import convert_in_subprocess
+from .worker import PdfJob, convert_in_subprocess, pdf_tool_in_subprocess
 
 ACCEPTED = {".pdf", ".docx", ".pptx"}
 BUBBLE_WIDTH = 560
 
 SUGGESTIONS = [
     "Converta este arquivo para Word",
-    "Transforme esta apresentação num documento",
+    "Junte estes PDFs num só",
+    "Coloque o papel timbrado em todas as páginas",
     "O que dá para fazer com este arquivo?",
 ]
 
@@ -229,7 +230,7 @@ class QuestionCard(QWidget):
         lay.addLayout(_row(Bubble(question.text), False))
         self.buttons: list[OptionButton] = []
         for i, option in enumerate(question.options):
-            btn = OptionButton(option, recommended=(i == 0 and question.kind == "mode"))
+            btn = OptionButton(option, recommended=(i == 0 and question.kind in ("mode", "pdf")))
             btn.clicked.connect(lambda b=btn: self._choose(b))
             self.buttons.append(btn)
             lay.addWidget(btn)
@@ -255,7 +256,8 @@ class AssistantPage(QWidget):
         self.setAcceptDrops(True)
         self.settings = settings
         self.server = ai_server.LlamaServer()
-        self.assistant = Assistant(self.server, self._run_conversion, settings.to_options)
+        self.assistant = Assistant(self.server, self._run_conversion, settings.to_options,
+                                   run_pdf_tool=self._run_pdf_tool)
         self.task: AITask | None = None
         self.state = "off"  # off | starting | ready | unavailable
         self.attachments: list[Path] = []
@@ -274,8 +276,9 @@ class AssistantPage(QWidget):
         titles.setSpacing(4)
         titles.addWidget(label("Assistente", "H1"))
         titles.addWidget(label(
-            "Anexe um arquivo e diga o que precisa. A IA analisa o arquivo, pergunta como você "
-            "quer o resultado e faz a conversão.", "Lead", wrap=True))
+            "Anexe arquivos e diga o que precisa: converter, juntar PDFs ou sobrepor um PDF no "
+            "outro. A IA analisa os arquivos, pergunta como você quer o resultado e faz o trabalho.",
+            "Lead", wrap=True))
         head.addLayout(titles, 1)
         right = QVBoxLayout()
         right.setSpacing(6)
@@ -331,7 +334,7 @@ class AssistantPage(QWidget):
         self.attach_btn.setCursor(Qt.PointingHandCursor)
         self.attach_btn.clicked.connect(self._choose_files)
         self.field = QLineEdit()
-        self.field.setPlaceholderText("Ex.: converta este PowerPoint em Word")
+        self.field.setPlaceholderText("Ex.: converta este PowerPoint em Word, ou junte estes PDFs")
         self.field.setMinimumHeight(40)
         self.field.returnPressed.connect(self._send)
         self.send_btn = QPushButton("Enviar")
@@ -445,8 +448,8 @@ class AssistantPage(QWidget):
             lay.addLayout(_row(Bubble(text), False))
         else:
             lay.addLayout(_row(Bubble(
-                "Olá! Anexe um PDF, Word ou PowerPoint (clipe ao lado ou arrastando para cá) e me "
-                "diga o que você quer. Por exemplo:"), False))
+                "Olá! Anexe um ou mais arquivos PDF, Word ou PowerPoint (clipe ao lado ou arrastando "
+                "para cá) e me diga o que você quer. Por exemplo:"), False))
             for text in SUGGESTIONS:
                 chip = QPushButton(text)
                 chip.setCursor(Qt.PointingHandCursor)
@@ -585,6 +588,16 @@ class AssistantPage(QWidget):
             cancelled=task.cancelled,
         )
 
+    def _run_pdf_tool(self, operation: str, files: list[Path], params: dict):
+        """Chamado pelo Assistente para juntar/sobrepor, dentro da thread da tarefa."""
+        task = self.task
+        out_dir = Path(self.settings.output_dir) if self.settings.output_dir else None
+        return pdf_tool_in_subprocess(
+            PdfJob(operation, files, out_dir, params),
+            on_progress=lambda f, m: task.event.emit("progress", (f, m)),
+            cancelled=task.cancelled,
+        )
+
     def _task_finished(self) -> None:
         if self.state == "ready" and self._queued is None:
             self._drop_empty_bubble()
@@ -619,6 +632,19 @@ class AssistantPage(QWidget):
             row.remove_btn.setVisible(False)
             row.setMaximumWidth(BUBBLE_WIDTH)
             row.set_progress(None, f"Convertendo: {what}")
+            row.open_requested.connect(lambda r: _open(r.output))
+            row.folder_requested.connect(lambda r: _reveal(r.output))
+            self._row_widget = row
+            self._add(_row(row, False))
+        elif kind == "pdf_tool":
+            self._drop_empty_bubble()
+            path, what = data
+            row = FileRow(path)
+            row.remove_btn.setVisible(False)
+            row.setMaximumWidth(BUBBLE_WIDTH)
+            row.name.setText(what)
+            row.name.setWordWrap(True)
+            row.set_progress(None, "Começando…")
             row.open_requested.connect(lambda r: _open(r.output))
             row.folder_requested.connect(lambda r: _reveal(r.output))
             self._row_widget = row

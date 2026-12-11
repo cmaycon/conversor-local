@@ -1,4 +1,4 @@
-"""Execução das conversões em segundo plano.
+"""Execução das conversões e ferramentas de PDF em segundo plano.
 
 Cada lote roda num processo separado: a interface nunca trava (nem com
 bibliotecas que seguram o GIL do Python) e "Cancelar" pode encerrar o
@@ -10,7 +10,7 @@ from __future__ import annotations
 import multiprocessing as mp
 import queue
 import traceback
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from PySide6.QtCore import QThread, Signal
@@ -67,6 +67,29 @@ def _kill_tree(pid: int) -> None:
     psutil.wait_procs(procs, timeout=5)
 
 
+def _wait(process, events: mp.Queue, on_progress, cancelled, cancel_message: str) -> tuple[Path, list[str]]:
+    """Espera o resultado de um processo que manda ("progress"/"done"/"error")."""
+    try:
+        while True:
+            if cancelled():
+                _kill_tree(process.pid)
+                raise ConversionError(cancel_message)
+            try:
+                event = events.get(timeout=0.1)
+            except queue.Empty:
+                if not process.is_alive():
+                    raise ConversionError("O processo foi encerrado inesperadamente.")
+                continue
+            if event[0] == "progress" and on_progress:
+                on_progress(event[2], event[3])
+            elif event[0] == "done":
+                return Path(event[2]), list(event[3])
+            elif event[0] == "error":
+                raise ConversionError(event[2])
+    finally:
+        process.join(5)
+
+
 def convert_in_subprocess(src: Path, target: Format, options: ConversionOptions,
                           out_dir: Path | None = None, on_progress=None,
                           cancelled=lambda: False) -> tuple[Path, list[str]]:
@@ -79,25 +102,71 @@ def convert_in_subprocess(src: Path, target: Format, options: ConversionOptions,
     events: mp.Queue = ctx.Queue()
     process = ctx.Process(target=_run_batch, args=(Job([src], target, options, out_dir), events), daemon=True)
     process.start()
+    return _wait(process, events, on_progress, cancelled, "Conversão cancelada.")
+
+
+# --------------------------------------------------------------------------- #
+# Ferramentas de PDF (juntar, sobrepor): vários arquivos entram, um sai
+# --------------------------------------------------------------------------- #
+@dataclass
+class PdfJob:
+    operation: str                      # pdf_tools.MERGE ou pdf_tools.OVERLAY
+    files: list[Path]
+    out_dir: Path | None = None
+    params: dict = field(default_factory=dict)  # order, custom_order, repeat_single
+
+
+def _run_pdf_tool(job: PdfJob, events: mp.Queue) -> None:
+    """Roda no processo filho."""
+    from ..core import pdf_tools
+
+    def progress(fraction, message):
+        events.put(("progress", 0, fraction, message))
+
     try:
-        while True:
-            if cancelled():
-                _kill_tree(process.pid)
-                raise ConversionError("Conversão cancelada.")
-            try:
-                event = events.get(timeout=0.1)
-            except queue.Empty:
-                if not process.is_alive():
-                    raise ConversionError("O processo de conversão foi encerrado inesperadamente.")
-                continue
-            if event[0] == "progress" and on_progress:
-                on_progress(event[2], event[3])
-            elif event[0] == "done":
-                return Path(event[2]), list(event[3])
-            elif event[0] == "error":
-                raise ConversionError(event[2])
-    finally:
-        process.join(5)
+        result = pdf_tools.run(job.operation, job.files, job.out_dir, progress=progress, **job.params)
+        events.put(("done", 0, str(result.output), result.warnings))
+    except ConversionError as exc:
+        events.put(("error", 0, str(exc)))
+    except Exception as exc:
+        detail = traceback.format_exc(limit=3)
+        events.put(("error", 0, f"Erro inesperado: {exc}\n\n{detail}"))
+
+
+def pdf_tool_in_subprocess(job: PdfJob, on_progress=None, cancelled=lambda: False) -> tuple[Path, list[str]]:
+    """Junta ou sobrepõe PDFs num processo separado e espera o resultado."""
+    ctx = mp.get_context("spawn")
+    events: mp.Queue = ctx.Queue()
+    process = ctx.Process(target=_run_pdf_tool, args=(job, events), daemon=True)
+    process.start()
+    return _wait(process, events, on_progress, cancelled, "Operação cancelada.")
+
+
+class PdfToolWorker(QThread):
+    """Roda uma ferramenta de PDF sem travar a tela."""
+
+    progress = Signal(object, str)   # fração (float ou None), mensagem
+    done = Signal(str, list)         # arquivo gerado, avisos
+    failed = Signal(str)             # mensagem (inclui "cancelada")
+
+    def __init__(self, job: PdfJob, parent=None) -> None:
+        super().__init__(parent)
+        self.job = job
+        self._cancel = False
+        self.was_cancelled = False
+
+    def cancel(self) -> None:
+        self._cancel = True
+
+    def run(self) -> None:
+        try:
+            output, warnings = pdf_tool_in_subprocess(
+                self.job, lambda f, m: self.progress.emit(f, m), lambda: self._cancel)
+        except ConversionError as exc:
+            self.was_cancelled = self._cancel
+            self.failed.emit(str(exc))
+            return
+        self.done.emit(str(output), warnings)
 
 
 class ConversionWorker(QThread):

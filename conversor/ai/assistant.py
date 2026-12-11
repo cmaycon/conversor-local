@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from ..core import ConversionOptions, Format, Mode, has_modes, uses_engine
+from ..core import ConversionError, ConversionOptions, Format, Mode, has_modes, pdf_tools, uses_engine
 from ..core.converters import ocr
 from .analysis import FileReport, analyze
 from .server import LlamaServer
@@ -35,9 +35,13 @@ mantendo a aparência (cada página fica igual, com o texto editável por cima) 
 corrido (fácil de editar, mas o visual muda).
 - Word ou PowerPoint → PDF, igual ao original.
 - PDF escaneado: lê o texto por OCR, no próprio computador (pode ter pequenos erros de leitura).
-Ainda não sabe: juntar ou dividir arquivos, traduzir, \
-resumir ou mudar o conteúdo. Se pedirem, diga com honestidade que ainda não dá e ofereça o \
-que dá.
+- Juntar PDFs: dois ou mais PDFs viram um só, um depois do outro, com as páginas intercaladas \
+ou numa ordem escolhida página por página.
+- Sobrepor PDFs: põe um PDF por cima do outro, página com página (a página 1 de cada um vira a \
+página 1 do resultado). Serve para papel timbrado, carimbo, assinatura ou marca d'água; um PDF \
+de uma página só é repetido em todas as páginas.
+Ainda não sabe: dividir arquivos, tirar páginas de um PDF sozinho, traduzir, resumir ou mudar o \
+conteúdo. Se pedirem, diga com honestidade que ainda não dá e ofereça o que dá.
 
 Como trabalhar:
 1. Quando o usuário anexa um arquivo, você recebe uma análise com fatos sobre ele.
@@ -45,9 +49,14 @@ Como trabalhar:
 programa pergunta sozinho quando precisa, com botões. Só preencha "modo" se o usuário disse: \
 "igual", "igualzinho", "mesma cara" ou "fiel" = aparencia; "texto corrido", "só o texto" ou \
 "em tópicos" = texto_corrido.
-3. Se faltar o arquivo, peça para anexar. Se não der para saber o formato de destino, chame \
+3. Para juntar ("juntar", "unir", "mesclar num só", "combinar") chame "juntar_pdfs"; para pôr \
+um em cima do outro ("sobrepor", "por cima", "timbrado", "carimbo", "marca d'água", "mesclar as \
+páginas") chame "sobrepor_pdfs". Liste os arquivos na ordem que o usuário disse. Não pergunte a \
+ordem: o programa pergunta sozinho quando precisa. Só preencha "ordem" se o usuário disse quais \
+páginas, usando a letra de cada arquivo na ordem da lista (A, B, C…), ex.: "A1-3, B, A4-fim".
+4. Se faltar o arquivo, peça para anexar. Se não der para saber o formato de destino, chame \
 "perguntar" com as opções de formato.
-4. Para dúvidas sobre o arquivo ou sobre o programa, responda em poucas frases, só com o que está na análise ou nesta conversa. Se não souber, diga que não sabe.
+5. Para dúvidas sobre o arquivo ou sobre o programa, responda em poucas frases, só com o que está na análise ou nesta conversa. Se não souber, diga que não sabe.
 Nunca invente arquivos, resultados ou recursos."""
 
 TOOLS = [
@@ -68,6 +77,44 @@ TOOLS = [
                     },
                 },
                 "required": ["arquivo", "para"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "juntar_pdfs",
+            "description": "Junta dois ou mais PDFs anexados num só arquivo.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "arquivos": {"type": "array", "items": {"type": "string"},
+                                 "description": "Nomes dos PDFs, na ordem em que devem entrar."},
+                    "ordem": {"type": "string",
+                              "description": "Só se o usuário escolheu as páginas. Cada arquivo é uma "
+                                             "letra na ordem da lista. Ex.: 'A1-3, B, A4-fim'."},
+                    "intercalar": {"type": "boolean",
+                                   "description": "Só se o usuário pediu páginas intercaladas (A1, B1, A2, B2…)."},
+                },
+                "required": ["arquivos"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "sobrepor_pdfs",
+            "description": "Sobrepõe PDFs anexados, página com página, num só arquivo.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "arquivos": {"type": "array", "items": {"type": "string"},
+                                 "description": "Nomes dos PDFs, do que fica embaixo para o que fica por cima."},
+                    "repetir": {"type": "boolean",
+                                "description": "Repetir em todas as páginas um PDF de uma página só "
+                                               "(padrão: sim). Use false só se o usuário pedir."},
+                },
+                "required": ["arquivos"],
             },
         },
     },
@@ -97,6 +144,8 @@ FORMAT_BY_NAME = {"pdf": Format.PDF, "docx": Format.DOCX, "pptx": Format.PPTX, "
 
 Emit = Callable[[str, object], None]
 Converter = Callable[[Path, Format, ConversionOptions], tuple[Path, list[str]]]
+# (operação, arquivos, parâmetros de pdf_tools.run) -> (arquivo gerado, avisos)
+PdfToolRunner = Callable[[str, list[Path], dict], tuple[Path, list[str]]]
 
 
 @dataclass
@@ -110,13 +159,20 @@ class Option:
 class Question:
     text: str
     options: list[Option]
-    kind: str = "text"  # "mode": escolha de como converter; "text": resposta vira mensagem
+    kind: str = "text"  # "mode": como converter; "pdf": ordem ao juntar/sobrepor; "text": vira mensagem
 
 
 @dataclass
 class _Request:
     report: FileReport
     target: Format
+
+
+@dataclass
+class _PdfRequest:
+    operation: str              # pdf_tools.MERGE ou pdf_tools.OVERLAY
+    reports: list[FileReport]   # na ordem da lista (A, B, C…)
+    repeat_single: bool = True
 
 
 # O que cada conversão faz com o conteúdo: vai para o histórico, para a IA
@@ -211,6 +267,8 @@ class Assistant:
     messages: list[dict] = field(default_factory=list)
     files: dict[str, FileReport] = field(default_factory=dict)
     pending: _Request | None = None                # conversão esperando a escolha do usuário
+    run_pdf_tool: PdfToolRunner | None = None      # junta/sobrepõe (processo separado)
+    pending_pdf: _PdfRequest | None = None         # juntar/sobrepor esperando a ordem
     _new_reports: list[FileReport] = field(default_factory=list)
     _last_user_text: str = ""
     _deferred: list[dict] = field(default_factory=list)  # entra no histórico depois do resultado da ferramenta
@@ -222,6 +280,7 @@ class Assistant:
         self.messages = [{"role": "system", "content": SYSTEM_PROMPT}]
         self.files = {}
         self.pending = None
+        self.pending_pdf = None
         self._new_reports = []
         self._last_user_text = ""
 
@@ -254,6 +313,9 @@ class Assistant:
     def send(self, text: str, emit: Emit, cancelled: Callable[[], bool] = lambda: False) -> None:
         """Processa uma mensagem do usuário até a IA responder ou o programa perguntar."""
         self.pending = None
+        pending_pdf, self.pending_pdf = self.pending_pdf, None
+        if pending_pdf is not None and not self._new_reports and self._typed_page_order(pending_pdf, text, emit, cancelled):
+            return
         self._last_user_text = text
         content = text.strip() or "(sem mensagem, só o anexo)"
         if self._new_reports:
@@ -291,6 +353,12 @@ class Assistant:
     def answer(self, option: Option, question: Question, emit: Emit,
                cancelled: Callable[[], bool] = lambda: False) -> None:
         """O usuário clicou num botão."""
+        if question.kind == "pdf" and self.pending_pdf is not None:
+            request, self.pending_pdf = self.pending_pdf, None
+            self.messages.append({"role": "user", "content": f"Quero: {option.title}."})
+            self._answer_pdf(request, option.id, emit, cancelled)
+            self._flush()
+            return
         if question.kind != "mode" or self.pending is None:
             self.send(option.title, emit, cancelled)
             return
@@ -317,6 +385,10 @@ class Assistant:
 
         if call["name"] == "converter":
             return self._convert_tool(args, emit, cancelled)
+        if call["name"] == "juntar_pdfs":
+            return self._pdf_tool(pdf_tools.MERGE, args, emit, cancelled)
+        if call["name"] == "sobrepor_pdfs":
+            return self._pdf_tool(pdf_tools.OVERLAY, args, emit, cancelled)
         return f"Erro: a ferramenta {call['name']} não existe.", False
 
     def _convert_tool(self, args: dict, emit: Emit, cancelled) -> tuple[str, bool]:
@@ -381,6 +453,218 @@ class Assistant:
         self._deferred.append({"role": "assistant", "content": f"{final} Arquivo: {output.name}. "
                                f"Como ficou: {RESULT_FACTS.get((report.format, target, choice), '')}"})
         return f"Convertido: {output.name}.", True
+
+
+    # ------------------------------------------------- juntar e sobrepor PDFs
+    def _match_file(self, name: str) -> FileReport | None:
+        """Arquivo anexado com esse nome (sem o palpite do "último anexado")."""
+        wanted = Path(name.strip()).name.lower()
+        for key, report in self.files.items():
+            if key.lower() == wanted or Path(key).stem.lower() == Path(wanted).stem:
+                return report
+        return None
+
+    def _pdf_tool(self, operation: str, args: dict, emit: Emit, cancelled) -> tuple[str, bool]:
+        verb = "juntar" if operation == pdf_tools.MERGE else "sobrepor"
+        chosen: list[FileReport] = []
+        names = args.get("arquivos") or []
+        if isinstance(names, str):
+            names = [names]
+        for name in names:
+            report = self._match_file(str(name))
+            if report is None or report in chosen:
+                continue
+            if report.error:
+                return f"Erro com o arquivo {report.path.name}: {report.error} Explique ao usuário.", False
+            if report.format is not Format.PDF:
+                return (f"{report.path.name} é {report.format.label}, não PDF. Diga que para {verb} os "
+                        "arquivos precisam ser PDF e ofereça converter antes."), False
+            chosen.append(report)
+
+        custom = str(args.get("ordem") or "").strip() if operation == pdf_tools.MERGE else ""
+        minimum = 1 if custom else 2
+        attached = [r for r in self.files.values() if r.format is Format.PDF and not r.error]
+        if len(chosen) < minimum:
+            chosen = attached  # a IA não listou direito: usa os PDFs anexados
+        if len(chosen) < minimum:
+            ask = (f"Para {verb}, anexe pelo menos dois PDFs (botão de clipe ou arrastando para cá)."
+                   if len(attached) < 2 else f"Quais PDFs você quer {verb}?")
+            emit("text_done", ask)
+            self._deferred.append({"role": "assistant", "content": ask})
+            return "Faltam PDFs. Pedi para o usuário anexar.", True
+
+        said = self._last_user_text
+        mentioned = _mentioned_order(chosen, said)
+        if mentioned:
+            chosen = mentioned  # a ordem em que o usuário citou os arquivos vale mais
+        request = _PdfRequest(operation, chosen, repeat_single=args.get("repetir") is not False)
+
+        if operation == pdf_tools.MERGE:
+            if custom:
+                counts = [_pages(r) for r in chosen]
+                try:
+                    pdf_tools.parse_page_order(custom, counts)
+                except ConversionError as exc:
+                    return (f"A ordem \"{custom}\" não vale: {exc} Arquivos: {_letters(chosen)}. "
+                            "Explique e peça ao usuário para escrever a ordem, ex.: A1-3, B."), False
+                return self._do_pdf(request, {"order": pdf_tools.CUSTOM, "custom_order": custom}, emit, cancelled)
+            if args.get("intercalar") is True or _INTERLEAVE_WORDS.search(said):
+                return self._do_pdf(request, {"order": pdf_tools.INTERLEAVE}, emit, cancelled)
+            if mentioned or _SAME_ORDER_WORDS.search(said):
+                return self._do_pdf(request, {"order": pdf_tools.SEQUENCE}, emit, cancelled)
+            question = merge_question(chosen)
+        else:
+            request.reports = overlay_recommended(chosen)
+            question = overlay_question(request.reports)
+
+        self.pending_pdf = request
+        emit("ask", question)
+        return "O programa perguntou ao usuário a ordem, com botões.", True
+
+    def _answer_pdf(self, request: _PdfRequest, choice: str, emit: Emit, cancelled) -> None:
+        if choice == "inverter":
+            request.reports = list(reversed(request.reports))
+        if request.operation == pdf_tools.OVERLAY:
+            self._do_pdf(request, {}, emit, cancelled)
+        else:
+            order = pdf_tools.INTERLEAVE if choice == "intercalar" else pdf_tools.SEQUENCE
+            self._do_pdf(request, {"order": order}, emit, cancelled)
+
+    def _typed_page_order(self, request: _PdfRequest, text: str, emit: Emit, cancelled) -> bool:
+        """Depois da pergunta da ordem, o usuário escreveu algo como "A1-3, B"? Junta direto."""
+        if request.operation != pdf_tools.MERGE or not re.search(r"\d|^\s*[A-Za-z]{1,2}\s*(,|;|$)", text):
+            return False
+        try:
+            pdf_tools.parse_page_order(text, [_pages(r) for r in request.reports])
+        except ConversionError:
+            return False
+        self._last_user_text = text
+        self.messages.append({"role": "user", "content": text})
+        self._do_pdf(request, {"order": pdf_tools.CUSTOM, "custom_order": text.strip()}, emit, cancelled)
+        self._flush()
+        return True
+
+    def _do_pdf(self, request: _PdfRequest, params: dict, emit: Emit, cancelled) -> tuple[str, bool]:
+        reports, operation = request.reports, request.operation
+        names = [r.path.name for r in reports]
+        if operation == pdf_tools.MERGE:
+            order = params.get("order", pdf_tools.SEQUENCE)
+            if order == pdf_tools.CUSTOM:
+                pages = pdf_tools.parse_page_order(params["custom_order"], [_pages(r) for r in reports])
+                what = f"{_join(names)}, com as páginas na ordem {pdf_tools.describe_order(pages)}"
+            elif order == pdf_tools.INTERLEAVE:
+                what = f"{_join(names)}, intercalando as páginas"
+            else:
+                what = f"{_join(names)}, um depois do outro"
+            title, done_verb = "Juntando", "Juntei"
+        else:
+            params = {"repeat_single": request.repeat_single}
+            what = f"{_join(names[1:])} por cima de {names[0]}"
+            title, done_verb = "Sobrepondo", "Sobrepus"
+
+        emit("pdf_tool", (reports[0].path, f"{title} {what}"))
+        runner = self.run_pdf_tool or _run_pdf_inline
+        try:
+            output, warnings = runner(operation, [r.path for r in reports], params)
+        except Exception as exc:
+            text = f"Não consegui {'juntar' if operation == pdf_tools.MERGE else 'sobrepor'} os PDFs: {exc}"
+            emit("convert_failed", text)
+            self._deferred.append({"role": "assistant", "content": text})
+            return f"Falhou: {exc}", True
+        if cancelled():
+            return "Cancelado pelo usuário.", True
+
+        result = analyze(output)
+        self.files[output.name] = result  # dá para continuar a partir do resultado
+        pages = result.facts.get("Páginas")
+        final = f"Pronto! {done_verb} {what}." + (f" O resultado tem {pages} páginas." if pages else "")
+        emit("converted", (output, warnings, "Juntado em" if operation == pdf_tools.MERGE else "Sobreposto em"))
+        emit("text_done", final)
+        facts = f"Arquivos usados: {_letters(reports)}."
+        if operation == pdf_tools.OVERLAY:
+            facts += (" O primeiro ficou embaixo. Um PDF de uma página só foi repetido em todas as páginas."
+                      if request.repeat_single else " O primeiro ficou embaixo.")
+        self._deferred.append({"role": "assistant", "content": f"{final} Arquivo: {output.name} (fica "
+                               f"disponível como anexo para outros pedidos). {facts}"})
+        return f"Feito: {output.name}.", True
+
+
+# --------------------------------------------------------------------------- #
+# Perguntas de ordem (código, não IA)
+# --------------------------------------------------------------------------- #
+_INTERLEAVE_WORDS = re.compile(r"intercal|altern|frente e verso|frentes e versos", re.I)
+_SAME_ORDER_WORDS = re.compile(r"nessa ordem|nesta ordem|na ordem (em )?que|mesma ordem|ordem dos anexos", re.I)
+
+
+def _pages(report: FileReport) -> int:
+    return int(report.facts.get("Páginas") or 0)
+
+
+def _join(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " e " + names[-1]
+
+
+def _letters(reports: list[FileReport]) -> str:
+    return ", ".join(f"{pdf_tools.letter(i)} = {r.path.name} ({_pages(r)} pág.)" for i, r in enumerate(reports))
+
+
+def _mentioned_order(reports: list[FileReport], text: str) -> list[FileReport] | None:
+    """Se o usuário citou todos os arquivos pelo nome, a ordem em que citou."""
+    lower = text.lower()
+    positions = []
+    for report in reports:
+        pos = lower.find(report.path.name.lower())
+        stem = report.path.stem.lower()
+        if pos < 0 and len(stem) >= 3:
+            pos = lower.find(stem)
+        if pos < 0:
+            return None
+        positions.append((pos, report))
+    if len(reports) < 2 or len({p for p, _ in positions}) < len(positions):
+        return None
+    return [r for _, r in sorted(positions, key=lambda pr: pr[0])]
+
+
+def merge_question(reports: list[FileReport]) -> Question:
+    letters = [pdf_tools.letter(i) for i in range(len(reports))]
+    names = [r.path.name for r in reports]
+    options = [Option("sequencia", f"Um depois do outro ({', '.join(letters)})", f"{_join(names)}, nessa ordem.")]
+    reverse = list(reversed(letters))
+    options.append(Option("inverter", f"Ordem inversa ({', '.join(reverse)})",
+                          f"{_join(list(reversed(names)))}, nessa ordem."))
+    options.append(Option("intercalar", "Intercalar as páginas",
+                          f"{', '.join(l + '1' for l in letters)}, {', '.join(l + '2' for l in letters)}… "
+                          "Bom para frentes e versos escaneados separados."))
+    text = (f"Em que ordem junto as páginas? {_letters(reports)}. Se quiser escolher as páginas, "
+            "escreva a ordem, por exemplo: A1-3, B, A4-fim.")
+    return Question(text, options, "pdf")
+
+
+def overlay_recommended(reports: list[FileReport]) -> list[FileReport]:
+    """Escaneados (página = imagem inteira) ficam embaixo, senão escondem o resto."""
+    return sorted(reports, key=lambda r: 0 if r.flags.get("scanned") else 1)
+
+
+def overlay_question(reports: list[FileReport]) -> Question:
+    names = [r.path.name for r in reports]
+    keep = Option("manter", f"{names[0]} embaixo", f"Por cima: {_join(names[1:])}.")
+    flipped = list(reversed(names))
+    flip = Option("inverter", f"{flipped[0]} embaixo", f"Por cima: {_join(flipped[1:])}.")
+    text = "Qual PDF fica embaixo? O de cima aparece sobre o de baixo onde tiver conteúdo."
+    scanned = [r.path.name for r in reports if r.flags.get("scanned")]
+    if scanned:
+        text += (f" Recomendo {scanned[0]} embaixo: ele é escaneado (a página é uma imagem inteira) "
+                 "e esconderia o que ficasse sob ele.")
+    counts = [_pages(r) for r in reports]
+    if 1 in counts and max(counts) > 1:
+        single = next(r.path.name for r, c in zip(reports, counts) if c == 1)
+        text += f" {single} tem uma página só e vai se repetir em todas as páginas."
+    return Question(text, [keep, flip], "pdf")
+
+
+def _run_pdf_inline(operation: str, files: list[Path], params: dict) -> tuple[Path, list[str]]:
+    result = pdf_tools.run(operation, files, **params)
+    return result.output, result.warnings
 
 
 def _strip_think(text: str) -> str:

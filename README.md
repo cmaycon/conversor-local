@@ -33,12 +33,30 @@ Na conversão para Word ou PowerPoint você escolhe como quer o resultado:
 PDFs **escaneados** (só imagem) também viram texto editável: o programa lê o
 texto das páginas com OCR, no próprio computador.
 
+### Ferramentas de PDF
+
+- **Juntar PDFs**: dois ou mais PDFs viram um só. Você muda a ordem dos
+  arquivos com as setas e escolhe como as páginas entram: um arquivo depois do
+  outro, intercaladas (A1, B1, A2, B2…, útil para frentes e versos escaneados
+  separados) ou página por página. Cada arquivo ganha uma letra, e a ordem é
+  escrita assim: `A1-3, B, A4-fim` (páginas 1 a 3 do A, o B inteiro e do resto
+  do A até o fim) ou `B fim-1` (o B de trás para frente).
+- **Sobrepor PDFs**: as páginas de mesmo número são empilhadas numa só (a
+  página 1 de cada arquivo vira a página 1 do resultado). O primeiro arquivo
+  da lista fica embaixo e os outros vão por cima. Um PDF de uma página só
+  (papel timbrado, carimbo, assinatura, marca d'água) pode ser repetido em
+  todas as páginas. Páginas escaneadas são uma imagem que cobre tudo: deixe-as
+  embaixo, senão escondem o que está sob elas (o programa avisa).
+
 ## Assistente com IA, 100% local
 
 Na aba **Assistente** você anexa o arquivo e escreve o que precisa, do seu
-jeito: *"converte esse PowerPoint em Word pra mim"*. A IA entende o pedido, o
+jeito: *"converte esse PowerPoint em Word pra mim"*, *"junta esses PDFs"* ou
+*"coloca o papel timbrado em todas as páginas do contrato"*. A IA entende o pedido, o
 programa analisa o arquivo e pergunta como você quer o resultado (com uma
-recomendação para aquele arquivo), e a conversão sai na hora.
+recomendação para aquele arquivo), e a conversão sai na hora. Ao juntar ou
+sobrepor, ele pergunta a ordem com botões; você também pode escrever as
+páginas que quer, como `A1-3, B`.
 
 A IA roda **no seu processador**, sem placa de vídeo e sem internet. Nenhuma
 mensagem ou arquivo é enviado para fora: o motor de IA só aceita conexões do

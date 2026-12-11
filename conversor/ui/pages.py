@@ -121,6 +121,8 @@ def _header(title: str, lead: str) -> QVBoxLayout:
 class ToolsPage(QWidget):
     tool_selected = Signal(object, object)          # origem, destino
     files_dropped = Signal(object, object, list)    # origem, destino, arquivos
+    pdf_tool_selected = Signal(str)                 # pdf_tools.MERGE / OVERLAY
+    pdf_tool_dropped = Signal(str, list)            # operação, arquivos
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -149,6 +151,20 @@ class ToolsPage(QWidget):
                 grid.addWidget(card, row + 1, col)
             grid.setColumnStretch(col, 1)
         root.addLayout(grid)
+
+        # Ferramentas que trabalham com vários PDFs de uma vez
+        from .pdf_tools_page import PDF_TOOLS
+
+        pdf_grid = QGridLayout()
+        pdf_grid.setHorizontalSpacing(20)
+        pdf_grid.addWidget(label("Ferramentas de PDF", "H2"), 0, 0, 1, 3)
+        for col, tool in enumerate(PDF_TOOLS.values()):
+            card = ToolCard(Format.PDF, Format.PDF, tool.title, tool.card_text)
+            card.clicked.connect(lambda op=tool.operation: self.pdf_tool_selected.emit(op))
+            pdf_grid.addWidget(card, 1, col)
+        for col in range(3):
+            pdf_grid.setColumnStretch(col, 1)
+        root.addLayout(pdf_grid)
         root.addStretch()
 
         outer = QVBoxLayout(self)
@@ -206,6 +222,14 @@ class ToolsPage(QWidget):
         for tool in (t for t in TOOLS if t.src is src):
             action = menu.addAction(icons.icon("arrow", theme.ACCENT, 16), tool.dst.label)
             action.triggered.connect(lambda _=False, t=tool: self.files_dropped.emit(t.src, t.dst, files))
+        if src is Format.PDF and len(files) > 1:
+            from .pdf_tools_page import PDF_TOOLS
+
+            menu.addSeparator()
+            for tool, icon_name in zip(PDF_TOOLS.values(), ("merge", "layers")):
+                action = menu.addAction(icons.icon(icon_name, theme.ACCENT, 16), tool.title)
+                action.triggered.connect(
+                    lambda _=False, op=tool.operation: self.pdf_tool_dropped.emit(op, files))
         menu.exec(QCursor.pos() + QPoint(4, 4))
 
 

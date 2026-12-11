@@ -556,6 +556,7 @@ class FileRow(QFrame):
             btn.setVisible(False)
         actions = QHBoxLayout()
         actions.setSpacing(4)
+        self.actions = actions  # telas podem acrescentar botões (ex.: subir/descer)
         actions.addWidget(self.open_btn)
         actions.addWidget(self.folder_btn)
         actions.addWidget(self.remove_btn)
@@ -619,24 +620,24 @@ class FileRow(QFrame):
                 self._anim.start()
         self.status.setText(message)
 
-    def set_done(self, output: Path, warnings: list[str]) -> None:
+    def set_done(self, output: Path, warnings: list[str], verb: str = "Convertido em") -> None:
         self._anim.stop()
         self.output = output
         self.bar.setVisible(False)
         self._state("done")
-        self.status.setText(f"Convertido em {output.name}")
+        self.status.setText(f"{verb} {output.name}")
         self.status.setToolTip(str(output))
         self._notice("\n".join(warnings), "warning")
         self.open_btn.setVisible(True)
         self.folder_btn.setVisible(True)
         self.remove_btn.setEnabled(True)
 
-    def set_error(self, message: str) -> None:
+    def set_error(self, message: str, title: str = "Não foi possível converter") -> None:
         self._anim.stop()
         self.failed = True
         self.bar.setVisible(False)
         self._state("error")
-        self.status.setText("Não foi possível converter")
+        self.status.setText(title)
         self._notice(message, "error")
         self.remove_btn.setEnabled(True)
 

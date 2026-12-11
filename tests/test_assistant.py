@@ -142,3 +142,149 @@ def test_recommendations(tmp_path: Path, pptx: Path) -> None:
     assert mode_question(analyze(pptx), Format.PDF) is None     # PDF não tem o que escolher
     report = analyze(tmp_path / "nao-existe.pdf")
     assert report.error
+
+
+# --------------------------------------------------------------------------- #
+# Juntar e sobrepor PDFs
+# --------------------------------------------------------------------------- #
+import pymupdf  # noqa: E402
+
+from conversor.core import pdf_tools  # noqa: E402
+
+
+def _pdf(path: Path, pages: int, text: str) -> Path:
+    doc = pymupdf.open()
+    for i in range(pages):
+        doc.new_page().insert_text((72, 100), f"{text} {i + 1}", fontsize=20)
+    doc.save(path)
+    return path
+
+
+@pytest.fixture()
+def two_pdfs(tmp_path: Path) -> tuple[Path, Path]:
+    return _pdf(tmp_path / "contrato.pdf", 3, "C"), _pdf(tmp_path / "anexo.pdf", 2, "A")
+
+
+def make_pdf_bot(replies, runs):
+    def run_pdf_tool(operation, files, params):
+        runs.append((operation, [f.name for f in files], params))
+        result = pdf_tools.run(operation, files, **params)
+        return result.output, result.warnings
+
+    return Assistant(FakeServer(replies), lambda *a: None, ConversionOptions, run_pdf_tool=run_pdf_tool)
+
+
+def test_merge_asks_order_then_button_merges(two_pdfs) -> None:
+    runs: list = []
+    bot = make_pdf_bot([call("juntar_pdfs", arquivos=["contrato.pdf", "anexo.pdf"])], runs)
+    for path in two_pdfs:
+        bot.attach(path)
+    events, emit = collect()
+    bot.send("junta esses pdfs pra mim", emit)
+    asks = [d for k, d in events if k == "ask"]
+    assert runs == [] and len(asks) == 1 and asks[0].kind == "pdf"
+    assert "A = contrato.pdf (3 pág.)" in asks[0].text
+    assert [o.id for o in asks[0].options] == ["sequencia", "inverter", "intercalar"]
+
+    bot.answer(asks[0].options[1], asks[0], emit)  # ordem inversa
+    assert runs == [("juntar", ["anexo.pdf", "contrato.pdf"], {"order": "sequencia"})]
+    assert any(k == "converted" for k, _ in events)
+    assert events[-1][1].startswith("Pronto! Juntei anexo.pdf e contrato.pdf")
+    assert "5 páginas" in events[-1][1]
+    assert "contrato - juntado.pdf" not in bot.files and "anexo - juntado.pdf" in bot.files
+
+
+def test_merge_follows_names_in_user_text(two_pdfs) -> None:
+    runs: list = []
+    bot = make_pdf_bot([call("juntar_pdfs", arquivos=["contrato.pdf", "anexo.pdf"])], runs)
+    for path in two_pdfs:
+        bot.attach(path)
+    events, emit = collect()
+    bot.send("junta o anexo e depois o contrato", emit)
+    assert [k for k, _ in events if k == "ask"] == []  # a ordem já estava no pedido
+    assert runs[0][1] == ["anexo.pdf", "contrato.pdf"]
+
+
+def test_merge_custom_order_from_ai_and_typed(two_pdfs) -> None:
+    runs: list = []
+    bot = make_pdf_bot([call("juntar_pdfs", arquivos=["contrato.pdf", "anexo.pdf"], ordem="A1, B, A3")], runs)
+    for path in two_pdfs:
+        bot.attach(path)
+    events, emit = collect()
+    bot.send("quero a página 1 do contrato, o anexo e a página 3 do contrato", emit)
+    assert runs[0][2] == {"order": "personalizada", "custom_order": "A1, B, A3"}
+    with pymupdf.open(two_pdfs[0].parent / "contrato - juntado.pdf") as out:
+        assert [p.get_text().strip() for p in out] == ["C 1", "A 1", "A 2", "C 3"]
+
+    # Depois da pergunta, escrever a ordem junta direto, sem passar pela IA
+    runs.clear()
+    bot = make_pdf_bot([call("juntar_pdfs", arquivos=[])], runs)
+    for path in two_pdfs:
+        bot.attach(path)
+    bot.send("juntar", emit)
+    bot.send("B2, A1-2", emit)
+    assert runs == [("juntar", ["contrato.pdf", "anexo.pdf"], {"order": "personalizada", "custom_order": "B2, A1-2"})]
+    assert len(bot.server.seen) == 1  # a segunda mensagem não foi para a IA
+
+
+def test_merge_invalid_order_goes_back_to_ai(two_pdfs) -> None:
+    runs: list = []
+    bot = make_pdf_bot([call("juntar_pdfs", arquivos=["contrato.pdf", "anexo.pdf"], ordem="A9"),
+                        say("O contrato só tem 3 páginas.")], runs)
+    for path in two_pdfs:
+        bot.attach(path)
+    events, emit = collect()
+    bot.send("junta com a página 9", emit)
+    assert runs == []
+    assert "não existe" in bot.messages[-2]["content"]  # o erro foi para a IA explicar
+
+
+def test_merge_needs_two_pdfs(pptx: Path, two_pdfs) -> None:
+    runs: list = []
+    bot = make_pdf_bot([call("juntar_pdfs", arquivos=["contrato.pdf"])], runs)
+    bot.attach(two_pdfs[0])
+    events, emit = collect()
+    bot.send("junta", emit)
+    assert runs == [] and any(k == "text_done" and "dois PDFs" in d for k, d in events)
+
+    bot = make_pdf_bot([call("juntar_pdfs", arquivos=["contrato.pdf", "aula.pptx"]), say("Precisa ser PDF.")], runs)
+    bot.attach(two_pdfs[0])
+    bot.attach(pptx)
+    bot.send("junta", emit)
+    assert runs == [] and "não PDF" in bot.messages[-2]["content"]
+
+
+def test_overlay_asks_who_is_below(tmp_path: Path, two_pdfs) -> None:
+    runs: list = []
+    timbre = _pdf(tmp_path / "timbrado.pdf", 1, "T")
+    bot = make_pdf_bot([call("sobrepor_pdfs", arquivos=["timbrado.pdf", "contrato.pdf"])], runs)
+    bot.attach(two_pdfs[0])
+    bot.attach(timbre)
+    events, emit = collect()
+    bot.send("coloca o timbrado em todas as páginas do contrato", emit)
+    asks = [d for k, d in events if k == "ask"]
+    assert len(asks) == 1 and asks[0].kind == "pdf"
+    assert asks[0].options[0].title == "timbrado.pdf embaixo"
+    assert "vai se repetir" in asks[0].text
+
+    bot.answer(asks[0].options[0], asks[0], emit)
+    assert runs == [("sobrepor", ["timbrado.pdf", "contrato.pdf"], {"repeat_single": True})]
+    with pymupdf.open(tmp_path / "contrato - sobreposto.pdf") as out:
+        assert out.page_count == 3
+        assert all("T 1" in p.get_text() for p in out)
+
+
+def test_overlay_recommends_scanned_below(tmp_path: Path, two_pdfs) -> None:
+    src = pymupdf.open(two_pdfs[1])
+    scan = pymupdf.open()
+    for page in src:
+        scan.new_page().insert_image(page.rect, stream=page.get_pixmap(dpi=40).tobytes("png"))
+    scan.save(tmp_path / "escaneado.pdf")
+    bot = make_pdf_bot([call("sobrepor_pdfs", arquivos=["contrato.pdf", "escaneado.pdf"])], [])
+    bot.attach(two_pdfs[0])
+    bot.attach(tmp_path / "escaneado.pdf")
+    events, emit = collect()
+    bot.send("sobrepõe", emit)
+    ask = next(d for k, d in events if k == "ask")
+    assert ask.options[0].title == "escaneado.pdf embaixo"
+    assert "escaneado" in ask.text

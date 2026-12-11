@@ -43,6 +43,12 @@ _PATHS = {
              f'<path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/><path d="M9 7V4h6v3"/></g>',
     "stop": f'<g {_STROKE}><rect x="6" y="6" width="12" height="12" rx="2"/></g>',
     "chevron": f'<g {_STROKE}><path d="M6 9l6 6 6-6"/></g>',
+    "up": f'<g {_STROKE}><path d="M6 15l6-6 6 6"/></g>',
+    "down": f'<g {_STROKE}><path d="M6 9l6 6 6-6"/></g>',
+    # páginas empilhadas (juntar) e camadas (sobrepor)
+    "merge": f'<g {_STROKE}><rect x="4" y="3" width="10" height="13" rx="1.5"/>'
+             f'<path d="M18 7v12a2 2 0 0 1-2 2H8"/></g>',
+    "layers": f'<g {_STROKE}><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></g>',
 }
 
 

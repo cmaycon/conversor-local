@@ -24,6 +24,7 @@ from .. import __version__
 from . import icons, theme
 from .assistant_page import AssistantPage
 from .pages import ConvertPage, SettingsPage, ToolsPage
+from .pdf_tools_page import PdfToolPage
 from .settings import Settings
 from .widgets import BrandMark, label
 
@@ -52,15 +53,20 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         self.tools_page = ToolsPage()
         self.convert_page = ConvertPage(self.settings)
+        self.pdf_page = PdfToolPage(self.settings)
         self.assistant_page = AssistantPage(self.settings)
         self.settings_page = SettingsPage(self.settings)
-        for page in (self.tools_page, self.convert_page, self.assistant_page, self.settings_page):
+        for page in (self.tools_page, self.convert_page, self.pdf_page, self.assistant_page,
+                     self.settings_page):
             self.stack.addWidget(page)
         root.addWidget(self.stack, 1)
 
         self.tools_page.tool_selected.connect(self.open_tool)
         self.tools_page.files_dropped.connect(self.open_tool_with_files)
+        self.tools_page.pdf_tool_selected.connect(self.open_pdf_tool)
+        self.tools_page.pdf_tool_dropped.connect(self.open_pdf_tool_with_files)
         self.convert_page.back_requested.connect(lambda: self.navigate("tools"))
+        self.pdf_page.back_requested.connect(lambda: self.navigate("tools"))
         self.navigate("tools")
 
     def _sidebar(self) -> QFrame:
@@ -107,7 +113,23 @@ class MainWindow(QMainWindow):
         return bar
 
     # ------------------------------------------------------------- navegação
+    def open_pdf_tool(self, operation: str) -> None:
+        if self.convert_page.is_busy():
+            self.stack.setCurrentWidget(self.convert_page)
+            return
+        if not self.pdf_page.is_busy():
+            self.pdf_page.configure(operation)
+        self.stack.setCurrentWidget(self.pdf_page)
+        self.nav_buttons["tools"].setChecked(True)
+
+    def open_pdf_tool_with_files(self, operation: str, files) -> None:
+        self.open_pdf_tool(operation)
+        self.pdf_page.add_files(files)
+
     def open_tool(self, src, dst) -> None:
+        if self.pdf_page.is_busy():
+            self.stack.setCurrentWidget(self.pdf_page)
+            return
         if self.convert_page.is_busy():
             self.stack.setCurrentWidget(self.convert_page)
             return
@@ -123,8 +145,12 @@ class MainWindow(QMainWindow):
         self.nav_buttons[key].setChecked(True)
         if key == "tools":
             # Volta para a conversão em andamento, se houver
-            busy = self.convert_page.is_busy()
-            self.stack.setCurrentWidget(self.convert_page if busy else self.tools_page)
+            if self.convert_page.is_busy():
+                self.stack.setCurrentWidget(self.convert_page)
+            elif self.pdf_page.is_busy():
+                self.stack.setCurrentWidget(self.pdf_page)
+            else:
+                self.stack.setCurrentWidget(self.tools_page)
         elif key == "assistant":
             self.stack.setCurrentWidget(self.assistant_page)
         else:
@@ -132,16 +158,18 @@ class MainWindow(QMainWindow):
             self.stack.setCurrentWidget(self.settings_page)
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        if self.convert_page.is_busy():
+        busy = [page for page in (self.convert_page, self.pdf_page) if page.is_busy()]
+        if busy:
             answer = QMessageBox.question(
                 self, "Conversão em andamento",
-                "Ainda há arquivos sendo convertidos. Parar e fechar o programa?",
+                "Ainda há arquivos sendo processados. Parar e fechar o programa?",
             )
             if answer != QMessageBox.Yes:
                 event.ignore()
                 return
-            self.convert_page.worker.cancel()
-            self.convert_page.worker.wait(8000)
+            for page in busy:
+                page.worker.cancel()
+                page.worker.wait(8000)
         self.assistant_page.shutdown()  # fecha o motor de IA junto com o programa
         event.accept()
 
