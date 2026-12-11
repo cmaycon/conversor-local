@@ -484,6 +484,21 @@ class AssistantPage(QWidget):
         comp.addLayout(line)
         chat_lay.addWidget(composer)
         root.addWidget(chat, 1)
+        self.chat = chat
+
+        # "Solte aqui": aparece por cima do chat enquanto um arquivo é arrastado
+        self.drop_overlay = QFrame(self)
+        self.drop_overlay.setObjectName("DropOverlay")
+        ov = QVBoxLayout(self.drop_overlay)
+        ov.setAlignment(Qt.AlignCenter)
+        ov.setSpacing(6)
+        drop_icon = QLabel()
+        drop_icon.setPixmap(icons.pixmap("upload", theme.ACCENT, 40))
+        ov.addWidget(drop_icon, 0, Qt.AlignHCenter)
+        ov.addWidget(label("Solte aqui para anexar", "DropOverlayText"), 0, Qt.AlignHCenter)
+        self.drop_hint = label("", "Muted")
+        ov.addWidget(self.drop_hint, 0, Qt.AlignHCenter)
+        self.drop_overlay.hide()
 
         note = QHBoxLayout()
         note.setSpacing(8)
@@ -671,10 +686,22 @@ class AssistantPage(QWidget):
                 item.widget().deleteLater()
 
     def dragEnterEvent(self, event) -> None:
-        if dropped_paths(event, ACCEPTED) and self.state in ("starting", "ready"):
+        paths = dropped_paths(event, ACCEPTED)
+        if paths and self.state in ("starting", "ready"):
             event.acceptProposedAction()
+            n = len(paths)
+            self.drop_hint.setText(f"{n} arquivo{'s' if n > 1 else ''}: PDF, Word ou PowerPoint")
+            self.drop_overlay.setGeometry(self.chat.geometry())
+            self.drop_overlay.show()
+            self.drop_overlay.raise_()
+        else:
+            event.ignore()
+
+    def dragLeaveEvent(self, _event) -> None:
+        self.drop_overlay.hide()
 
     def dropEvent(self, event) -> None:
+        self.drop_overlay.hide()
         paths = dropped_paths(event, ACCEPTED)
         if paths:
             event.acceptProposedAction()
